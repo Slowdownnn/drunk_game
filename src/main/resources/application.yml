@@ -1,0 +1,27 @@
+server:
+  address: 0.0.0.0
+  port: 8080
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,text/html,text/css,text/javascript,application/javascript
+
+spring:
+  application:
+    name: tipsy-engine
+  threads:
+    virtual:
+      enabled: true
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
+          must-revalidate: true
+
+logging:
+  level:
+    root: INFO
+    com.tipsy.engine: INFO
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [room=%X{roomCode:--} player=%X{playerId:--} game=%X{gameId:--}] %logger{24} - %msg%n"

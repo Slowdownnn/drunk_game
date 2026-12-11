@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#f2f2f7" />
+  <title>酒局房间</title>
+  <link rel="stylesheet" href="/css/app.css?v=6" />
+</head>
+<body>
+  <div id="flash-overlay" class="flash-overlay"></div>
+  <div id="toast-host" class="toast-host"></div>
+
+  <!-- iOS 毛玻璃导航栏 -->
+  <header id="top-bar" class="ios-navbar is-hidden">
+    <div class="ios-navbar-inner">
+      <div class="nav-left">
+        <button id="btn-room-share" class="nav-pill-btn" type="button">
+          <span class="status-dot online" id="conn-dot"></span>
+          <span class="nav-room-label">房间</span>
+          <strong id="top-room-code">----</strong>
+          <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M7.5 5L12.5 10L7.5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="nav-right">
+        <button id="btn-theme-toggle" class="nav-icon-btn" type="button" aria-label="切换外观" title="切换浅色/深色外观">
+          <svg class="icon-md" viewBox="0 0 24 24" fill="none">
+            <path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button id="btn-open-report" class="nav-text-btn" type="button">记账</button>
+        <button id="btn-leave-room" class="nav-text-btn secondary" type="button">退出</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="app-root" class="ios-container">
+    <!-- 1. 入场页 -->
+    <section id="screen-entry" class="view-panel">
+      <div class="entry-header">
+        <div class="app-squircle-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M9 7H23L21.4 17.6C21.05 19.9 19.08 21.6 16.75 21.6H15.25C12.92 21.6 10.95 19.9 10.6 17.6L9 7Z" stroke="white" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M16 21.6V26.5M12 26.5H20" stroke="white" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M10.2 13.2C12.5 12.2 14.2 14.2 16 13.2C17.8 12.2 19.5 14.2 21.8 13.2" stroke="rgba(255,255,255,0.85)" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h1 class="large-title">酒局房间</h1>
+        <p class="subhead">同桌输入房号即可同步开局</p>
+      </div>
+
+      <div class="ios-inset-group">
+        <div class="ios-cell-input">
+          <label for="input-nickname">我的昵称</label>
+          <input id="input-nickname" type="text" maxlength="12" placeholder="输入称呼" autocomplete="off" />
+        </div>
+        <div class="ios-cell-input">
+          <label for="input-room-code">房间号码</label>
+          <input id="input-room-code" type="tel" inputmode="numeric" maxlength="6" placeholder="新建房间可留空" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="ios-action-group">
+        <button id="btn-create-room" class="ios-btn ios-btn-filled" type="button">新建房间</button>
+        <button id="btn-join-room" class="ios-btn ios-btn-tinted" type="button">加入已有房间</button>
+      </div>
+
+      <div class="entry-footer">
+        <button id="btn-join-display" class="ios-plain-link" type="button">
+          <svg class="icon-sm" viewBox="0 0 20 20" fill="none">
+            <rect x="2.5" y="4" width="15" height="10" rx="2" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M7 16.5H13M10 14V16.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span>以桌面公屏模式接入</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 2. 房间主界面 -->
+    <section id="screen-room" class="view-panel is-hidden">
+      <div class="section-caption-row">
+        <span class="section-caption" id="seat-count-label">在座成员</span>
+      </div>
+      <div id="players-strip" class="ios-avatar-strip"></div>
+
+      <!-- 全局天灾 / 本局加码实时状态横幅 -->
+      <div id="modifier-banner" class="ios-live-banner is-hidden"></div>
+
+      <!-- 暗线全桌验真投票横幅 -->
+      <div id="quest-verify-banner" class="ios-live-banner quest-verify-banner is-hidden"></div>
+
+      <!-- 大厅视图 -->
+      <div id="view-lobby" class="subview">
+        <!-- 房主串烧与肉鸽组合控制台 -->
+        <div id="roguelike-setup-card" class="roguelike-card is-hidden">
+          <div class="roguelike-head">
+            <div>
+              <h3 class="roguelike-title">酒局串烧模式</h3>
+              <p class="roguelike-sub">自动交替游戏节奏，开局每人获发道具卡</p>
+            </div>
+            <button id="btn-start-playlist" class="appstore-get-btn primary-pill" type="button">开启串烧</button>
+          </div>
+          <div class="roguelike-settings">
+            <div class="setting-row">
+              <div>
+                <span class="setting-name">随机天灾词条</span>
+                <span class="setting-hint">翻倍、连坐、清醒税、暴击轮盘、禁语令</span>
+              </div>
+              <div class="setting-right">
+                <button id="btn-roll-modifier" class="ios-inline-action" type="button">立即抽一个</button>
+                <label class="ios-switch">
+                  <input id="toggle-modifiers" type="checkbox" checked />
+                  <span class="ios-switch-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div>
+                <span class="setting-name">潜伏暗线任务</span>
+                <span class="setting-hint">每人独立私密目标，可随时拍案举报</span>
+              </div>
+              <div class="setting-right">
+                <button id="btn-assign-quests" class="ios-inline-action" type="button">派发暗线</button>
+                <label class="ios-switch">
+                  <input id="toggle-quests" type="checkbox" />
+                  <span class="ios-switch-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-name">串烧尺度</span>
+              <div id="playlist-intensity-seg" class="ios-segmented" style="margin-top:0;">
+                <button type="button" class="ios-seg-btn" data-intensity="MILD">微醺</button>
+                <button type="button" class="ios-seg-btn" data-intensity="NORMAL">互坑</button>
+                <button type="button" class="ios-seg-btn active" data-intensity="WILD">全开</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-caption-row">
+          <span id="lobby-title" class="section-caption">单独选择游戏</span>
+          <button id="btn-random-game" class="ios-inline-action is-hidden" type="button">随机单局</button>
+        </div>
+        <div id="games-list" class="ios-card-list"></div>
+      </div>
+
+      <!-- 局内舞台 & 结算页 -->
+      <div id="view-stage" class="subview is-hidden">
+        <div class="stage-header">
+          <div class="stage-title-group">
+            <span id="stage-round-pill" class="ios-badge">第 1 局</span>
+            <h2 id="stage-game-name" class="stage-title">游戏</h2>
+          </div>
+          <button id="btn-host-abort" class="ios-inline-action danger is-hidden" type="button">结束本局</button>
+        </div>
+
+        <p id="stage-game-rule" class="stage-rule-text"></p>
+
+        <!-- 结算或响应等待卡片 -->
+        <div id="penalty-banner" class="ios-result-banner is-hidden"></div>
+
+        <!-- 交互主卡片 -->
+        <div id="game-canvas" class="ios-stage-card"></div>
+
+        <!-- 局末操作栏 -->
+        <div id="summary-host-bar" class="ios-bottom-dock is-hidden">
+          <button id="btn-next-random" class="ios-btn ios-btn-filled" type="button">下一关（自动编排）</button>
+          <button id="btn-replay-same" class="ios-btn ios-btn-tinted" type="button">再来一局</button>
+          <button id="btn-back-lobby" class="ios-btn ios-btn-gray" type="button">返回列表</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 玩家底部随身口袋栏（道具卡槽 + 潜伏暗线 + 举报，公屏自动隐藏） -->
+  <nav id="player-pocket" class="ios-pocket-bar is-hidden">
+    <div class="ios-pocket-inner">
+      <div id="pocket-items" class="pocket-items"></div>
+      <div class="pocket-actions">
+        <button id="btn-open-prompt" class="pocket-pill" type="button">投稿</button>
+        <button id="btn-open-quest" class="pocket-pill" type="button">暗线</button>
+        <button id="btn-open-accuse" class="pocket-pill warn" type="button">举报</button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- 6 秒道具改命响应上拉抽屉 -->
+  <div id="modal-penalty-window" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>即将受罚 · 是否使用道具？</h3>
+        <span id="pw-countdown" class="ios-badge" style="background:var(--ios-red-soft);color:var(--ios-red);">6s</span>
+      </div>
+      <p id="pw-summary" class="sheet-subhead"></p>
+      <div id="pw-target-section" class="is-hidden">
+        <div class="section-caption" style="margin-bottom:8px;">选择作用目标（反射盾 / 同甘共苦必选）</div>
+        <div id="pw-targets" class="ios-avatar-strip" style="margin-bottom:14px;"></div>
+      </div>
+      <div id="pw-cards" class="ios-action-group" style="margin-bottom:12px;"></div>
+      <button id="btn-skip-penalty-window" class="ios-btn ios-btn-gray" type="button">认栽直接喝</button>
+    </div>
+  </div>
+
+  <!-- 潜伏暗线抽屉（长按偷看防邻座瞄屏） -->
+  <div id="modal-quest" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-quest"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>我的潜伏暗线</h3>
+        <button data-close-modal="modal-quest" class="sheet-done-btn" type="button">完成</button>
+      </div>
+      <div id="quest-peek-box" class="quest-peek-card">
+        <div id="quest-masked-hint" class="quest-mask-title">按住此处偷看暗线内容</div>
+        <div id="quest-secret-text" class="quest-secret-text is-hidden"></div>
+      </div>
+      <p class="sheet-subhead" style="text-align:center;margin-top:10px;">松手即自动隐藏，防止邻座偷瞄</p>
+      <div class="ios-action-group" style="margin-top:14px;">
+        <button id="btn-claim-quest" class="ios-btn ios-btn-filled" type="button">我已完成，向全桌宣告</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 举报暗线 / 抓禁语选人抽屉 -->
+  <div id="modal-picker" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-picker"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3 id="picker-title">指认目标</h3>
+        <button data-close-modal="modal-picker" class="sheet-done-btn" type="button">取消</button>
+      </div>
+      <p id="picker-sub" class="sheet-subhead"></p>
+      <div id="picker-grid" class="ios-vote-grid"></div>
+    </div>
+  </div>
+
+  <!-- 房间分享抽屉 -->
+  <div id="modal-share" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-share"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>邀请同桌加入</h3>
+        <button data-close-modal="modal-share" class="sheet-done-btn" type="button">完成</button>
+      </div>
+      <div class="room-code-showcase">
+        <span class="showcase-label">房间号</span>
+        <div id="share-big-code" class="showcase-digits">----</div>
+      </div>
+      <div id="share-urls-list" class="ios-url-group"></div>
+      <div class="ios-action-group">
+        <button id="btn-copy-link" class="ios-btn ios-btn-filled" type="button">复制房间链接</button>
+        <button id="btn-open-display-tab" class="ios-btn ios-btn-tinted" type="button">新窗口打开桌面公屏</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 匿名投稿熟人题库抽屉 -->
+  <div id="modal-prompt" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-prompt"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>匿名投递题库</h3>
+        <button data-close-modal="modal-prompt" class="sheet-done-btn" type="button">完成</button>
+      </div>
+      <p id="prompt-queue-cap" class="sheet-subhead">投稿完全匿名，下一局同类型游戏将优先抽中</p>
+      <div id="prompt-cat-seg" class="ios-segmented" style="display:flex;width:100%;margin-top:0;margin-bottom:14px;">
+        <button type="button" class="ios-seg-btn active" style="flex:1;" data-cat="SHADY_VOTE">缺德盲投</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="BOMB_PASS">定时炸弹</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="TEAM_SYNC">红蓝默契</button>
+      </div>
+      <textarea id="input-custom-prompt" class="ios-prompt-textarea" maxlength="60" rows="3"
+                placeholder="例如：在座谁最像会偷吃朋友外卖还不承认的人？"></textarea>
+      <div class="ios-action-group" style="margin-top:14px;">
+        <button id="btn-submit-prompt" class="ios-btn ios-btn-filled" type="button">匿名投进题库</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 本场记账与封神榜抽屉 -->
+  <div id="modal-report" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-report"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>本场战绩</h3>
+        <button data-close-modal="modal-report" class="sheet-done-btn" type="button">完成</button>
+      </div>
+      <div id="report-tab-seg" class="ios-segmented" style="display:flex;width:100%;margin-top:0;margin-bottom:14px;">
+        <button type="button" class="ios-seg-btn active" style="flex:1;" data-tab="ledger">酒量榜</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-tab="awards">散场封神榜</button>
+      </div>
+      <p id="report-round-summary" class="sheet-subhead"></p>
+
+      <div id="report-tab-ledger">
+        <div id="report-leaderboard" class="ios-inset-list"></div>
+        <div class="section-caption-row" style="margin-top: 18px;">
+          <span class="section-caption">最近明细</span>
+          <button id="btn-reset-stats" class="ios-inline-action danger is-hidden" type="button">清零记账</button>
+        </div>
+        <div id="report-logs" class="ios-inset-list"></div>
+      </div>
+
+      <div id="report-tab-awards" class="is-hidden">
+        <div id="report-awards-list" class="awards-grid"></div>
+        <div class="ios-action-group" style="margin-top:14px;">
+          <button id="btn-show-awards" class="ios-btn ios-btn-tinted is-hidden" type="button">全桌同步亮出封神榜</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/app.js?v=6"></script>
+</body>
+</html>

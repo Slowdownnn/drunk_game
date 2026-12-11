@@ -1,0 +1,2200 @@
+:root {
+  /* Apple iOS System Light Palette */
+  --ios-bg: #f2f2f7;
+  --ios-card: #ffffff;
+  --ios-card-secondary: #f2f2f7;
+  --ios-grouped-hover: rgba(60, 60, 67, 0.045);
+  --ios-separator: rgba(60, 60, 67, 0.11);
+  --ios-border: rgba(60, 60, 67, 0.07);
+  --ios-glass: rgba(255, 255, 255, 0.78);
+  --ios-glass-border: rgba(60, 60, 67, 0.1);
+
+  --ios-label: #1c1c1e;
+  --ios-label-secondary: rgba(60, 60, 67, 0.62);
+  --ios-label-tertiary: rgba(60, 60, 67, 0.36);
+
+  --ios-blue: #007aff;
+  --ios-blue-soft: rgba(0, 122, 255, 0.12);
+  --ios-indigo: #5856d6;
+  --ios-amber: #ff9500;
+  --ios-amber-light: #ffb946;
+  --ios-red: #ff3b30;
+  --ios-red-soft: rgba(255, 59, 48, 0.12);
+  --ios-green: #34c759;
+  --ios-fill-gray: rgba(120, 120, 128, 0.14);
+
+  --ios-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.028), 0 10px 28px rgba(0, 0, 0, 0.035);
+  --ios-shadow-float: 0 10px 32px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.05);
+
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --radius-card: 20px;
+  --radius-control: 14px;
+}
+
+[data-theme="dark"] {
+  /* Apple iOS System True Dark Palette */
+  --ios-bg: #000000;
+  --ios-card: #1c1c1e;
+  --ios-card-secondary: #2c2c2e;
+  --ios-grouped-hover: rgba(255, 255, 255, 0.06);
+  --ios-separator: rgba(84, 84, 88, 0.55);
+  --ios-border: rgba(255, 255, 255, 0.08);
+  --ios-glass: rgba(28, 28, 30, 0.78);
+  --ios-glass-border: rgba(255, 255, 255, 0.1);
+
+  --ios-label: #f5f5f7;
+  --ios-label-secondary: rgba(235, 235, 245, 0.6);
+  --ios-label-tertiary: rgba(235, 235, 245, 0.32);
+
+  --ios-blue: #0a84ff;
+  --ios-blue-soft: rgba(10, 132, 255, 0.18);
+  --ios-indigo: #5e5ce6;
+  --ios-amber: #ff9f0a;
+  --ios-amber-light: #ffc04d;
+  --ios-red: #ff453a;
+  --ios-red-soft: rgba(255, 69, 58, 0.18);
+  --ios-green: #30d158;
+  --ios-fill-gray: rgba(118, 118, 128, 0.24);
+
+  --ios-shadow-card: 0 4px 18px rgba(0, 0, 0, 0.35);
+  --ios-shadow-float: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--ios-bg);
+  color: var(--ios-label);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.35s var(--ease-ios), color 0.25s ease;
+  overflow-x: hidden;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+/* 持弹紧急态：纯正 iOS Emergency 绯红沉浸场 */
+body.bomb-danger-mode {
+  background: linear-gradient(180deg, #ff453a 0%, #d70015 100%) !important;
+  color: #ffffff;
+}
+
+body.bomb-danger-mode .ios-navbar {
+  background: rgba(185, 12, 24, 0.72);
+  border-bottom-color: rgba(255, 255, 255, 0.18);
+}
+
+body.bomb-danger-mode .nav-pill-btn,
+body.bomb-danger-mode .nav-icon-btn {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+body.bomb-danger-mode .nav-text-btn,
+body.bomb-danger-mode .section-caption,
+body.bomb-danger-mode .stage-title,
+body.bomb-danger-mode .stage-rule-text {
+  color: #ffffff;
+}
+
+body.bomb-danger-mode .ios-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+body.bomb-danger-mode .avatar-chip {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+body.bomb-danger-mode .ios-stage-card {
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+  box-shadow: 0 18px 44px rgba(120, 0, 12, 0.35);
+}
+
+/* 脉冲闪屏反馈 */
+.flash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 40%, rgba(255, 59, 48, 0.26), rgba(255, 59, 48, 0.42));
+  transition: opacity 0.28s ease-out;
+}
+.flash-overlay.is-active {
+  opacity: 1;
+}
+
+/* SVG 通用尺寸 */
+.icon-sm { width: 16px; height: 16px; flex-shrink: 0; }
+.icon-md { width: 19px; height: 19px; flex-shrink: 0; }
+
+/* 1. iOS 毛玻璃顶部导航栏 */
+.ios-navbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  padding-top: env(safe-area-inset-top, 0px);
+  background: var(--ios-glass);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  border-bottom: 0.5px solid var(--ios-glass-border);
+  transition: background-color 0.3s var(--ease-ios);
+}
+
+.ios-navbar-inner {
+  max-width: 560px;
+  margin: 0 auto;
+  height: 52px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+body.display-mode .ios-navbar-inner,
+body.display-mode .ios-container {
+  max-width: 960px;
+}
+
+.nav-left, .nav-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nav-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-fill-gray);
+  color: var(--ios-label);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-ios), background-color 0.2s;
+}
+
+.nav-pill-btn:active {
+  transform: scale(0.95);
+}
+
+.nav-pill-btn strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.nav-room-label {
+  color: var(--ios-label-secondary);
+}
+body.bomb-danger-mode .nav-room-label { color: rgba(255, 255, 255, 0.8); }
+
+.nav-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: var(--ios-fill-gray);
+  color: var(--ios-label);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-ios);
+}
+.nav-icon-btn:active { transform: scale(0.92); }
+
+.nav-text-btn {
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ios-blue);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.nav-text-btn:active { opacity: 0.55; }
+.nav-text-btn.secondary {
+  color: var(--ios-label-secondary);
+  font-weight: 500;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transition: background-color 0.25s;
+}
+.status-dot.online { background: var(--ios-green); }
+.status-dot.offline { background: var(--ios-red); }
+
+/* 主容器与丝滑转场 */
+.ios-container {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 18px 16px calc(98px + env(safe-area-inset-bottom, 0px));
+}
+
+.view-panel, .subview {
+  animation: iosViewEnter 0.38s var(--ease-ios) both;
+}
+
+@keyframes iosViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 2. 入场页（iOS 原生设置/捷径风） */
+.entry-header {
+  text-align: center;
+  margin: 5vh 0 28px;
+}
+
+.app-squircle-logo {
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 16px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #ffad33 0%, #ff8800 100%);
+  box-shadow: 0 10px 24px rgba(255, 149, 0, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.app-squircle-logo svg {
+  width: 36px;
+  height: 36px;
+}
+
+.large-title {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+  margin: 0 0 6px;
+}
+
+.subhead {
+  font-size: 15px;
+  color: var(--ios-label-secondary);
+  margin: 0;
+}
+
+/* iOS Inset Grouped 表单卡片 */
+.ios-inset-group {
+  background: var(--ios-card);
+  border-radius: 16px;
+  box-shadow: var(--ios-shadow-card);
+  border: 0.5px solid var(--ios-border);
+  overflow: hidden;
+  margin-bottom: 20px;
+}
+
+.ios-cell-input {
+  display: flex;
+  align-items: center;
+  height: 54px;
+  padding: 0 16px;
+  position: relative;
+}
+
+.ios-cell-input + .ios-cell-input::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+
+.ios-cell-input label {
+  width: 84px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ios-label);
+  flex-shrink: 0;
+}
+
+.ios-cell-input input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  height: 100%;
+  font-size: 16px;
+  color: var(--ios-label);
+  outline: none;
+}
+
+.ios-cell-input input::placeholder {
+  color: var(--ios-label-tertiary);
+}
+
+/* iOS 按钮体系（弹性按压手感） */
+.ios-action-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ios-btn {
+  width: 100%;
+  height: 52px;
+  border: none;
+  border-radius: var(--radius-control);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 0.22s var(--ease-spring), opacity 0.16s ease, background-color 0.2s ease;
+}
+
+.ios-btn:active:not(:disabled) {
+  transform: scale(0.968);
+  opacity: 0.88;
+}
+
+.ios-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.ios-btn-filled {
+  background: var(--ios-blue);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(0, 122, 255, 0.22);
+}
+
+.ios-btn-tinted {
+  background: var(--ios-blue-soft);
+  color: var(--ios-blue);
+}
+
+.ios-btn-gray {
+  background: var(--ios-fill-gray);
+  color: var(--ios-label);
+}
+
+.entry-footer {
+  margin-top: 24px;
+  text-align: center;
+}
+
+.ios-plain-link {
+  background: none;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ios-label-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+.ios-plain-link:active {
+  background: var(--ios-fill-gray);
+}
+
+/* 分组小标题行 */
+.section-caption-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px;
+  margin-bottom: 8px;
+}
+
+.section-caption {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+  letter-spacing: 0.2px;
+}
+
+.ios-inline-action {
+  background: none;
+  border: none;
+  padding: 4px 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ios-blue);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.ios-inline-action:active { opacity: 0.5; }
+.ios-inline-action.danger { color: var(--ios-red); }
+
+/* 3. 在线酒友灵动头像胶囊条 */
+.ios-avatar-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.avatar-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 4px 12px 4px 5px;
+  background: var(--ios-card);
+  border: 0.5px solid var(--ios-border);
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.03);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ios-label);
+  transition: transform 0.2s var(--ease-ios), opacity 0.2s;
+}
+
+.avatar-chip.self {
+  border-color: rgba(0, 122, 255, 0.45);
+  box-shadow: 0 2px 10px rgba(0, 122, 255, 0.12);
+}
+
+.avatar-chip.offline {
+  opacity: 0.46;
+}
+
+.avatar-circle {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.host-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 149, 0, 0.15);
+  color: var(--ios-amber);
+}
+
+.chip-kick-btn {
+  background: var(--ios-fill-gray);
+  border: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--ios-label-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 4. iOS App Store 风游戏列表卡片 */
+.ios-card-list {
+  background: var(--ios-card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--ios-shadow-card);
+  border: 0.5px solid var(--ios-border);
+  overflow: hidden;
+}
+
+.ios-game-cell {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  position: relative;
+  transition: background-color 0.16s ease;
+}
+
+.ios-game-cell + .ios-game-cell::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 76px;
+  right: 16px;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+
+.game-squircle {
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.3);
+}
+.game-squircle svg { width: 25px; height: 25px; }
+.game-squircle.indigo { background: linear-gradient(180deg, #706ee8 0%, #5856d6 100%); }
+.game-squircle.amber  { background: linear-gradient(180deg, #ffb340 0%, #ff9500 100%); }
+.game-squircle.coral  { background: linear-gradient(180deg, #ff6259 0%, #ff3b30 100%); }
+.game-squircle.blue   { background: linear-gradient(180deg, #2b95ff 0%, #007aff 100%); }
+
+.game-cell-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.game-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.game-cell-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+
+.game-cell-meta {
+  font-size: 12px;
+  color: var(--ios-label-tertiary);
+  font-weight: 500;
+}
+
+.game-cell-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ios-label-secondary);
+  line-height: 1.42;
+}
+
+/* App Store 经典胶囊“开始”按钮 */
+.appstore-get-btn {
+  flex-shrink: 0;
+  height: 32px;
+  min-width: 68px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-blue-soft);
+  color: var(--ios-blue);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.18s var(--ease-spring), background-color 0.2s;
+}
+.appstore-get-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.appstore-get-btn:disabled {
+  background: var(--ios-fill-gray);
+  color: var(--ios-label-tertiary);
+  font-weight: 500;
+  cursor: not-allowed;
+}
+
+/* iOS UISegmentedControl 滑动风格分段器 */
+.ios-segmented {
+  display: inline-flex;
+  background: var(--ios-fill-gray);
+  padding: 2px;
+  border-radius: 9px;
+  margin-top: 10px;
+}
+
+.ios-seg-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ios-label-secondary);
+  cursor: pointer;
+  transition: background-color 0.22s var(--ease-ios), color 0.2s, box-shadow 0.22s;
+}
+
+.ios-seg-btn.active {
+  background: var(--ios-card);
+  color: var(--ios-label);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1), 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+/* 5. 游戏舞台与卡片 */
+.stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.stage-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ios-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--ios-blue-soft);
+  color: var(--ios-blue);
+}
+
+.stage-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.4px;
+}
+
+.stage-rule-text {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--ios-label-secondary);
+  line-height: 1.45;
+}
+
+/* 结算横幅（iOS 结构化账单卡） */
+.ios-result-banner {
+  background: var(--ios-card);
+  border-radius: var(--radius-card);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--ios-shadow-card);
+  border: 0.5px solid var(--ios-border);
+  text-align: left;
+  animation: iosPopSpring 0.38s var(--ease-spring) both;
+}
+
+@keyframes iosPopSpring {
+  from { opacity: 0; transform: scale(0.95) translateY(6px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.receipt-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.receipt-row + .receipt-row {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+.receipt-person {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.receipt-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.receipt-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.receipt-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ios-label);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.receipt-reason {
+  font-size: 13px;
+  color: var(--ios-label-secondary);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.receipt-cups-badge {
+  flex-shrink: 0;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.receipt-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+.effect-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--ios-fill-gray);
+  color: var(--ios-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.receipt-safe-empty {
+  text-align: center;
+  padding: 6px 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ios-green);
+}
+
+.receipt-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 14px;
+  color: var(--ios-label-secondary);
+}
+.receipt-waiting strong {
+  color: var(--ios-label);
+}
+
+/* 核心主卡片 */
+.ios-stage-card {
+  background: var(--ios-card);
+  border-radius: 26px;
+  box-shadow: var(--ios-shadow-card);
+  border: 0.5px solid var(--ios-border);
+  padding: 28px 20px;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transition: background-color 0.35s var(--ease-ios), border-color 0.3s;
+}
+
+/* --- 游戏 A：盲测 7.77s Apple Watch 计时圆环 --- */
+.watch-dial {
+  position: relative;
+  width: 224px;
+  height: 224px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 22px;
+}
+
+.watch-dial svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.dial-track {
+  stroke: var(--ios-fill-gray);
+  stroke-width: 10;
+  fill: none;
+}
+
+.dial-progress {
+  stroke: var(--ios-indigo);
+  stroke-width: 10;
+  stroke-linecap: round;
+  fill: none;
+  transition: stroke-opacity 0.35s ease;
+}
+
+.watch-dial.is-blind .dial-progress {
+  animation: blindBreath 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes blindBreath {
+  from { opacity: 0.25; }
+  to   { opacity: 0.85; }
+}
+
+.dial-digits {
+  font-size: 48px;
+  font-weight: 700;
+  letter-spacing: -1.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.dial-sub {
+  font-size: 13px;
+  color: var(--ios-label-secondary);
+  margin-top: 6px;
+  font-weight: 500;
+}
+
+.ios-hold-trigger {
+  width: 100%;
+  max-width: 280px;
+  height: 56px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-indigo);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px rgba(88, 86, 214, 0.28);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.2s var(--ease-spring), background-color 0.25s;
+}
+
+.ios-hold-trigger.is-holding {
+  transform: scale(0.95);
+  background: #4341b8;
+}
+
+/* --- 游戏 B：贪心倒酒杯 拟真玻璃与流体波浪 --- */
+.tumbler-scene {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.tumbler-readout {
+  font-size: 44px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -1px;
+  line-height: 1.05;
+  margin-bottom: 12px;
+}
+
+.tumbler-glass {
+  position: relative;
+  width: 142px;
+  height: 196px;
+  border-radius: 8px 8px 26px 26px;
+  border: 2px solid var(--ios-separator);
+  border-top-color: rgba(120, 120, 128, 0.16);
+  background: linear-gradient(90deg, rgba(255,255,255,0.28) 0%, rgba(120,120,128,0.05) 35%, rgba(255,255,255,0.16) 100%);
+  overflow: hidden;
+  box-shadow: inset 0 -6px 14px rgba(0, 0, 0, 0.05), 0 8px 24px rgba(0, 0, 0, 0.05);
+}
+
+.tumbler-liquid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  background: linear-gradient(180deg, var(--ios-amber-light) 0%, var(--ios-amber) 100%);
+  transition: height 0.09s linear, background 0.25s ease;
+}
+
+.tumbler-liquid.is-overflowed {
+  background: linear-gradient(180deg, #ff6961 0%, var(--ios-red) 100%);
+}
+
+/* 液面丝滑正弦波浪顶边 */
+.tumbler-liquid::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: -50%;
+  width: 200%;
+  height: 14px;
+  background: radial-gradient(circle at 18px 10px, rgba(255, 255, 255, 0.45) 6px, transparent 7px);
+  background-size: 36px 14px;
+  animation: waveSlide 1.4s linear infinite;
+}
+
+@keyframes waveSlide {
+  from { transform: translateX(0); }
+  to   { transform: translateX(36px); }
+}
+
+.tumbler-danger-mark {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 55%;
+  border-top: 1.5px dashed rgba(255, 59, 48, 0.45);
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.tumbler-danger-mark span {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ios-red);
+  background: var(--ios-card);
+  padding: 1px 5px;
+  border-radius: 4px;
+  transform: translateY(-55%);
+  opacity: 0.85;
+}
+
+.ios-pour-btn {
+  width: 100%;
+  max-width: 290px;
+  height: 56px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-amber);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px rgba(255, 149, 0, 0.28);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.2s var(--ease-spring), background-color 0.2s;
+}
+
+.ios-pour-btn.is-pouring {
+  transform: scale(0.955);
+  background: var(--ios-red);
+  box-shadow: 0 8px 24px rgba(255, 59, 48, 0.35);
+}
+
+/* --- 游戏 C：夺命定时炸弹 iOS Find My 雷达波纹 --- */
+.radar-stage {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 10px auto 18px;
+}
+
+.radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--ios-red);
+  opacity: 0;
+  animation: radarPulse 1.8s var(--ease-ios) infinite;
+}
+.radar-ring.r2 { animation-delay: 0.6s; }
+body.bomb-danger-mode .radar-ring { border-color: rgba(255, 255, 255, 0.75); }
+
+@keyframes radarPulse {
+  0%   { transform: scale(0.55); opacity: 0.8; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+
+.radar-core {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  font-weight: 700;
+  z-index: 2;
+}
+body.bomb-danger-mode .radar-core {
+  background: #ffffff;
+  color: var(--ios-red);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+.bomb-topic-title {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.3px;
+  margin: 8px 0 22px;
+  max-width: 440px;
+}
+
+.ios-bomb-white-btn {
+  width: 100%;
+  max-width: 280px;
+  height: 58px;
+  border-radius: 999px;
+  border: none;
+  background: #ffffff;
+  color: #d70015;
+  font-size: 18px;
+  font-weight: 700;
+  box-shadow: 0 12px 28px rgba(90, 0, 8, 0.28);
+  cursor: pointer;
+  transition: transform 0.18s var(--ease-spring), opacity 0.15s;
+}
+.ios-bomb-white-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.ios-bomb-white-btn:disabled {
+  opacity: 0.55;
+}
+
+/* --- 游戏 D：缺德盲投 iOS 互动投票卡与动态百分比条 --- */
+.ios-vote-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.ios-vote-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 54px;
+  padding: 0 14px;
+  border-radius: 15px;
+  border: 1px solid var(--ios-border);
+  background: var(--ios-card-secondary);
+  color: var(--ios-label);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.18s var(--ease-spring), background-color 0.2s, border-color 0.2s;
+}
+.ios-vote-card:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.ios-vote-card.is-selected {
+  background: var(--ios-blue-soft);
+  border-color: var(--ios-blue);
+  color: var(--ios-blue);
+}
+
+/* iOS 排行榜 / 进度条揭示列表 */
+.ios-inset-list {
+  width: 100%;
+  background: var(--ios-card-secondary);
+  border-radius: 15px;
+  overflow: hidden;
+  text-align: left;
+}
+
+.ios-list-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 15px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  z-index: 1;
+}
+
+.ios-list-row + .ios-list-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+.ios-list-row.is-loser {
+  color: var(--ios-red);
+  font-weight: 600;
+}
+
+.row-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: var(--ios-blue-soft);
+  z-index: -1;
+  transition: width 0.65s var(--ease-ios);
+}
+.ios-list-row.is-loser .row-bar-fill {
+  background: var(--ios-red-soft);
+}
+
+/* 局末操作区 */
+.ios-bottom-dock {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+.ios-bottom-dock .ios-btn-gray {
+  grid-column: span 2;
+  height: 46px;
+  font-size: 15px;
+}
+
+/* 6. iOS 原生底部抽屉（UISheetPresentationController 物理动效） */
+.ios-sheet-root {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.ios-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.36);
+  opacity: 0;
+  transition: opacity 0.36s var(--ease-ios);
+}
+
+.ios-sheet-panel {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  max-height: 86vh;
+  overflow-y: auto;
+  background: var(--ios-card);
+  border-radius: 24px 24px 0 0;
+  padding: 10px 20px calc(28px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -8px 40px rgba(0, 0, 0, 0.16);
+  transform: translateY(104%);
+  transition: transform 0.42s var(--ease-ios);
+}
+
+@media (min-width: 600px) {
+  .ios-sheet-root {
+    align-items: center;
+    padding: 20px;
+  }
+  .ios-sheet-panel {
+    border-radius: 24px;
+    padding-bottom: 24px;
+    transform: translateY(28px) scale(0.96);
+    opacity: 0;
+    transition: transform 0.36s var(--ease-ios), opacity 0.28s ease;
+  }
+}
+
+.ios-sheet-root.is-open {
+  pointer-events: auto;
+}
+.ios-sheet-root.is-open .ios-sheet-backdrop {
+  opacity: 1;
+}
+.ios-sheet-root.is-open .ios-sheet-panel {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+.sheet-grabber {
+  width: 38px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.28);
+  margin: 0 auto 12px;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.sheet-header h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.sheet-done-btn {
+  background: var(--ios-fill-gray);
+  border: none;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ios-blue);
+  cursor: pointer;
+}
+
+.sheet-subhead {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ios-label-secondary);
+}
+
+.room-code-showcase {
+  background: var(--ios-card-secondary);
+  border-radius: 18px;
+  padding: 18px;
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.showcase-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+}
+
+.showcase-digits {
+  font-size: 44px;
+  font-weight: 700;
+  letter-spacing: 6px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+
+.ios-url-group {
+  margin-bottom: 18px;
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+}
+
+.ios-url-pill {
+  background: var(--ios-card-secondary);
+  padding: 10px 12px;
+  border-radius: 11px;
+  margin-top: 6px;
+  word-break: break-all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* 7. Dynamic Island 灵动岛胶囊轻提示 */
+.toast-host {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-capsule {
+  background: rgba(28, 28, 30, 0.9);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  color: #ffffff;
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: var(--ios-shadow-float);
+  animation: islandDrop 0.36s var(--ease-spring) both;
+}
+
+.toast-capsule.is-leaving {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.92);
+  transition: opacity 0.22s ease, transform 0.22s var(--ease-ios);
+}
+
+.toast-capsule.ERROR,
+.toast-capsule.WARN {
+  background: rgba(235, 45, 36, 0.94);
+}
+
+@keyframes islandDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.caption-muted {
+  font-size: 13px;
+  color: var(--ios-label-secondary);
+  margin: 0;
+}
+
+
+/* --- Phase 2: 串烧控制台、iOS UISwitch、天灾条、底部道具栏与变绿抢按 --- */
+
+.ios-live-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: var(--ios-card);
+  border: 0.5px solid var(--ios-border);
+  box-shadow: var(--ios-shadow-card);
+  font-size: 13px;
+  color: var(--ios-label);
+  animation: iosViewEnter 0.3s var(--ease-ios) both;
+}
+
+.live-banner-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.mod-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: rgba(255, 149, 0, 0.15);
+  color: var(--ios-amber);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mod-pill.boost {
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+}
+
+.mod-desc {
+  color: var(--ios-label-secondary);
+  font-size: 12px;
+}
+
+.roguelike-card {
+  background: var(--ios-card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--ios-shadow-card);
+  border: 0.5px solid var(--ios-border);
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.roguelike-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 0.5px solid var(--ios-separator);
+}
+
+.roguelike-title {
+  margin: 0 0 3px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.roguelike-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+}
+
+.appstore-get-btn.primary-pill {
+  background: var(--ios-blue);
+  color: #ffffff;
+  height: 36px;
+  padding: 0 18px;
+}
+
+.roguelike-settings {
+  display: flex;
+  flex-direction: column;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 0;
+}
+
+.setting-row + .setting-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+.setting-name {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.setting-hint {
+  display: block;
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+  margin-top: 2px;
+}
+
+.setting-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* 纯正 iOS UISwitch 滑块开关 */
+.ios-switch {
+  position: relative;
+  display: inline-block;
+  width: 50px;
+  height: 30px;
+}
+
+.ios-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.ios-switch-slider {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background: var(--ios-fill-gray);
+  border-radius: 999px;
+  transition: background-color 0.25s var(--ease-ios);
+}
+
+.ios-switch-slider::before {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  left: 2px;
+  top: 2px;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  transition: transform 0.25s var(--ease-spring);
+}
+
+.ios-switch input:checked + .ios-switch-slider {
+  background: var(--ios-green);
+}
+
+.ios-switch input:checked + .ios-switch-slider::before {
+  transform: translateX(20px);
+}
+
+.game-squircle.mint {
+  background: linear-gradient(180deg, #4be172 0%, #34c759 100%);
+}
+
+/* 玩家底部悬浮毛玻璃道具与暗线栏 */
+.ios-pocket-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 70;
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--ios-glass);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  border-top: 0.5px solid var(--ios-glass-border);
+}
+
+.ios-pocket-inner {
+  max-width: 560px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pocket-items {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  flex: 1;
+}
+
+.item-pass-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 0.5px solid rgba(88, 86, 214, 0.35);
+  background: rgba(88, 86, 214, 0.12);
+  color: var(--ios-indigo);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-spring);
+}
+.item-pass-pill:active { transform: scale(0.94); }
+.item-pass-pill.proactive {
+  background: rgba(255, 149, 0, 0.15);
+  border-color: rgba(255, 149, 0, 0.4);
+  color: var(--ios-amber);
+}
+
+.pocket-empty {
+  font-size: 13px;
+  color: var(--ios-label-tertiary);
+}
+
+.pocket-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pocket-pill {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-blue-soft);
+  color: var(--ios-blue);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+  transition: transform 0.16s var(--ease-spring);
+}
+.pocket-pill:active { transform: scale(0.94); }
+.pocket-pill.warn {
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+}
+.pocket-pill.has-dot::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ios-green);
+}
+
+.card-count-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(88, 86, 214, 0.14);
+  color: var(--ios-indigo);
+}
+
+/* 长按偷看暗线防窥卡片 */
+.quest-peek-card {
+  background: var(--ios-card-secondary);
+  border-radius: 18px;
+  padding: 32px 20px;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: pointer;
+  border: 1px dashed var(--ios-separator);
+  transition: background-color 0.2s, transform 0.16s var(--ease-spring);
+}
+.quest-peek-card:active {
+  transform: scale(0.98);
+  background: var(--ios-blue-soft);
+}
+
+.quest-mask-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+}
+
+.quest-secret-text {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ios-label);
+  line-height: 1.4;
+}
+
+.avatar-chip.target-picked {
+  border-color: var(--ios-blue);
+  background: var(--ios-blue-soft);
+  color: var(--ios-blue);
+}
+
+/* --- 游戏 E：真假变绿抢按 触控板 --- */
+.reaction-pad {
+  width: 100%;
+  min-height: 260px;
+  border-radius: 22px;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: transform 0.12s var(--ease-spring), background-color 0.12s ease;
+}
+.reaction-pad:active {
+  transform: scale(0.975);
+}
+.reaction-pad.wait {
+  background: #2c2c2e;
+  color: #ffffff;
+}
+.reaction-pad.fake {
+  background: var(--ios-amber);
+  color: #ffffff;
+}
+.reaction-pad.go {
+  background: var(--ios-green);
+  color: #ffffff;
+  box-shadow: 0 12px 32px rgba(52, 199, 89, 0.38);
+}
+.reaction-pad.locked {
+  background: var(--ios-card-secondary);
+  color: var(--ios-label);
+  cursor: default;
+}
+
+.reaction-headline {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  margin-bottom: 8px;
+}
+
+.reaction-sub {
+  font-size: 14px;
+  opacity: 0.85;
+}
+
+
+/* --- Phase 3: 高低牌、红蓝默契、暗线核验、投稿、散场封神榜 --- */
+
+.game-squircle.purple {
+  background: linear-gradient(180deg, #bf5af2 0%, #9b36d6 100%);
+}
+.game-squircle.teal {
+  background: linear-gradient(180deg, #40c8e0 0%, #0099bc 100%);
+}
+
+/* 暗线核验横幅 */
+.quest-verify-banner {
+  background: rgba(0, 122, 255, 0.08);
+  border-color: rgba(0, 122, 255, 0.25);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.qv-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.qv-task {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ios-label);
+}
+
+.qv-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qv-btn-pair {
+  display: flex;
+  gap: 8px;
+}
+
+.qv-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.14s var(--ease-spring);
+}
+.qv-btn:active { transform: scale(0.94); }
+.qv-btn.approve { background: var(--ios-green); color: #ffffff; }
+.qv-btn.reject  { background: var(--ios-red-soft); color: var(--ios-red); }
+
+/* 匿名投稿文本框 */
+.ios-prompt-textarea {
+  width: 100%;
+  border-radius: 14px;
+  border: 0.5px solid var(--ios-separator);
+  background: var(--ios-card-secondary);
+  color: var(--ios-label);
+  font-family: inherit;
+  font-size: 15px;
+  padding: 12px 14px;
+  resize: none;
+  outline: none;
+}
+.ios-prompt-textarea:focus {
+  border-color: var(--ios-blue);
+}
+
+/* --- 游戏 F：高低牌滚雪球 --- */
+.hl-header-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.pot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.poker-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 4px 0 18px;
+}
+
+.poker-card {
+  width: 118px;
+  height: 162px;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #1c1c1e;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.1);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  animation: iosPopSpring 0.32s var(--ease-spring) both;
+}
+
+.poker-card.is-red {
+  color: #e02424;
+}
+
+.poker-card.is-fatal {
+  border: 2px solid var(--ios-red);
+  box-shadow: 0 10px 26px rgba(255, 59, 48, 0.25);
+}
+
+.poker-corner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.poker-center-suit {
+  font-size: 46px;
+  line-height: 1;
+  text-align: center;
+}
+
+.poker-corner-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.hl-rank-scale {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--ios-card-secondary);
+  border: 0.5px solid var(--ios-border);
+}
+
+.hl-scale-edge {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ios-label-tertiary);
+  flex-shrink: 0;
+}
+
+.hl-scale-ticks {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.hl-tick {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ios-label-secondary);
+  transition: background-color 0.2s, color 0.2s, transform 0.2s;
+}
+
+.hl-tick.is-current {
+  background: var(--ios-blue);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0, 122, 255, 0.28);
+}
+
+.hl-tick.is-fatal {
+  background: var(--ios-red);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(255, 59, 48, 0.3);
+}
+
+.hl-compare-badge {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--ios-card-secondary);
+  border: 0.5px solid var(--ios-border);
+  color: var(--ios-label);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.hl-compare-badge.is-equal {
+  height: auto;
+  padding: 6px 9px;
+  background: var(--ios-red-soft);
+  border-color: rgba(255, 59, 48, 0.25);
+  color: var(--ios-red);
+}
+
+.hl-compare-sub {
+  font-size: 10px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.hl-result-explain {
+  margin-top: -4px;
+  margin-bottom: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.hl-actions-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.hl-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 54px;
+  padding: 6px 10px;
+}
+
+.hl-choice-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hl-btn-main {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.hl-btn-sub {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.82;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.hl-trail {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.hl-step-chip {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ios-card-secondary);
+  color: var(--ios-label-secondary);
+  white-space: nowrap;
+}
+.hl-step-chip.ok {
+  background: rgba(52, 199, 89, 0.14);
+  color: var(--ios-green);
+}
+.hl-step-chip.fail {
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+}
+
+/* --- 游戏 G：红蓝分队默契考验 --- */
+.teams-vs-bar {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.team-box {
+  background: var(--ios-card-secondary);
+  border-radius: 14px;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1px solid transparent;
+}
+.team-box.red.is-mine  { border-color: var(--ios-red); background: var(--ios-red-soft); }
+.team-box.blue.is-mine { border-color: var(--ios-blue); background: var(--ios-blue-soft); }
+
+.team-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.team-box.red  .team-box-head { color: var(--ios-red); }
+.team-box.blue .team-box-head { color: var(--ios-blue); }
+
+.team-members-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+}
+
+.team-member-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--ios-card);
+  color: var(--ios-label);
+}
+.team-member-tag.traitor {
+  background: var(--ios-red);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.dilemma-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.dilemma-btn {
+  min-height: 82px;
+  padding: 14px 12px;
+  border-radius: 16px;
+  border: 1.5px solid var(--ios-border);
+  background: var(--ios-card-secondary);
+  color: var(--ios-label);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-spring), border-color 0.2s, background-color 0.2s;
+}
+.dilemma-btn:active:not(:disabled) { transform: scale(0.96); }
+.dilemma-btn.is-picked {
+  border-color: var(--ios-blue);
+  background: var(--ios-blue-soft);
+  color: var(--ios-blue);
+}
+
+/* --- 散场封神榜 Award 卡片 --- */
+.awards-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.award-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: var(--ios-card-secondary);
+}
+
+.award-badge-circle {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.award-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.award-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ios-label);
+}
+
+.award-detail {
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+  margin-top: 2px;
+}
+
+.award-winner {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ios-blue);
+  flex-shrink: 0;
+}
