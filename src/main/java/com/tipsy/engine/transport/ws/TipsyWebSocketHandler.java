@@ -157,11 +157,13 @@ public class TipsyWebSocketHandler extends TextWebSocketHandler {
                     RoomActor room = requireBoundRoom(sessionId);
                     String category = env.payloadString("category");
                     String text = env.payloadString("text");
+                    boolean persist = Boolean.parseBoolean(String.valueOf(env.safePayload().getOrDefault("persist", false)));
                     room.submit(new RoomCommand.SubmitPromptCommand(
                             sessionId,
                             env.reqId(),
                             category,
-                            text
+                            text,
+                            persist
                     ));
                 }
                 default -> sendDirectError(sessionId, env.reqId(), ErrorCode.BAD_PROTOCOL, "不支持的事件类型: " + type);

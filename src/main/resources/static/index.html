@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f2f2f7" />
   <title>酒局房间</title>
-  <link rel="stylesheet" href="/css/app.css?v=6" />
+  <link rel="stylesheet" href="/css/app.css?v=7" />
 </head>
 <body>
   <div id="flash-overlay" class="flash-overlay"></div>
@@ -28,6 +28,7 @@
       </div>
 
       <div class="nav-right">
+        <button id="btn-voice-toggle" class="nav-text-btn is-hidden" type="button" title="桌面公屏荷官语音播报">语音 关</button>
         <button id="btn-theme-toggle" class="nav-icon-btn" type="button" aria-label="切换外观" title="切换浅色/深色外观">
           <svg class="icon-md" viewBox="0 0 24 24" fill="none">
             <path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -96,6 +97,22 @@
 
       <!-- 大厅视图 -->
       <div id="view-lobby" class="subview">
+        <!-- 桌面公屏专属扫码入房横版大卡（仅 DISPLAY 可见） -->
+        <div id="display-lobby-hero" class="display-hero-card is-hidden">
+          <div class="display-qr-col">
+            <div class="qr-frame qr-frame-lg">
+              <img id="display-qr-img" alt="扫码加入房间" />
+            </div>
+            <span class="caption-muted" style="margin-top:8px;">微信/相机扫码即刻入座</span>
+          </div>
+          <div class="display-info-col">
+            <span class="ios-badge">桌面荷官公屏</span>
+            <div id="display-big-code" class="display-code-digits">----</div>
+            <p id="display-hero-sub" class="display-hero-sub">等待酒友扫码加入，房主开局后自动同步画面</p>
+            <div id="display-hero-meta" class="display-hero-meta"></div>
+          </div>
+        </div>
+
         <!-- 房主串烧与肉鸽组合控制台 -->
         <div id="roguelike-setup-card" class="roguelike-card is-hidden">
           <div class="roguelike-head">
@@ -139,6 +156,16 @@
                 <button type="button" class="ios-seg-btn" data-intensity="NORMAL">互坑</button>
                 <button type="button" class="ios-seg-btn active" data-intensity="WILD">全开</button>
               </div>
+            </div>
+            <div class="setting-row setting-row-stack">
+              <div class="setting-stack-head">
+                <div>
+                  <span class="setting-name">主题题包</span>
+                  <span class="setting-hint">切换盲投 / 炸弹 / 默契的出题风格</span>
+                </div>
+                <button id="btn-open-library" class="ios-inline-action" type="button">永久题库</button>
+              </div>
+              <div id="prompt-pack-bar" class="pack-chip-bar"></div>
             </div>
           </div>
         </div>
@@ -255,6 +282,9 @@
       <div class="room-code-showcase">
         <span class="showcase-label">房间号</span>
         <div id="share-big-code" class="showcase-digits">----</div>
+        <div class="qr-frame" style="margin:12px auto 0;">
+          <img id="share-qr-img" alt="扫码加入房间" />
+        </div>
       </div>
       <div id="share-urls-list" class="ios-url-group"></div>
       <div class="ios-action-group">
@@ -281,13 +311,51 @@
       </div>
       <textarea id="input-custom-prompt" class="ios-prompt-textarea" maxlength="60" rows="3"
                 placeholder="例如：在座谁最像会偷吃朋友外卖还不承认的人？"></textarea>
-      <div class="ios-action-group" style="margin-top:14px;">
+      <div class="setting-row" style="padding:10px 2px 2px;">
+        <div>
+          <span class="setting-name" style="font-size:14px;">同步保存到永久题库</span>
+          <span class="setting-hint">重启服务后依然保留，下次聚会继续抽</span>
+        </div>
+        <label class="ios-switch">
+          <input id="toggle-persist-prompt" type="checkbox" checked />
+          <span class="ios-switch-slider"></span>
+        </label>
+      </div>
+      <div class="ios-action-group" style="margin-top:12px;">
         <button id="btn-submit-prompt" class="ios-btn ios-btn-filled" type="button">匿名投进题库</button>
+        <button id="btn-jump-library" class="ios-btn ios-btn-gray" type="button">管理 / 批量导入永久题库</button>
       </div>
     </div>
   </div>
 
-  <!-- 本场记账与封神榜抽屉 -->
+  <!-- 永久自定义题库管理抽屉 -->
+  <div id="modal-library" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-library"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>永久熟人题库</h3>
+        <button data-close-modal="modal-library" class="sheet-done-btn" type="button">完成</button>
+      </div>
+      <p class="sheet-subhead">保存在本地数据库，支持批量换行粘贴，所有房间开局自动优先抽中</p>
+      <div id="library-cat-seg" class="ios-segmented" style="display:flex;width:100%;margin-top:0;margin-bottom:12px;">
+        <button type="button" class="ios-seg-btn active" style="flex:1;" data-cat="SHADY_VOTE">缺德盲投</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="BOMB_PASS">定时炸弹</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="TEAM_SYNC">红蓝默契</button>
+      </div>
+      <textarea id="input-batch-prompts" class="ios-prompt-textarea" rows="3"
+                placeholder="每行粘贴一条题目，例如：&#10;在座谁喝醉后最爱讲人生大道理？&#10;在座谁最容易被路边算命忽悠？"></textarea>
+      <div class="ios-action-group" style="margin-top:10px;margin-bottom:16px;">
+        <button id="btn-batch-import" class="ios-btn ios-btn-filled" type="button">批量导入到永久题库</button>
+      </div>
+      <div class="section-caption-row">
+        <span id="library-count-label" class="section-caption">已保存题目</span>
+      </div>
+      <div id="library-list" class="ios-inset-list"></div>
+    </div>
+  </div>
+
+  <!-- 本场记账、封神榜与历史归档抽屉 -->
   <div id="modal-report" class="ios-sheet-root" aria-hidden="true">
     <div class="ios-sheet-backdrop" data-close-modal="modal-report"></div>
     <div class="ios-sheet-panel">
@@ -299,6 +367,7 @@
       <div id="report-tab-seg" class="ios-segmented" style="display:flex;width:100%;margin-top:0;margin-bottom:14px;">
         <button type="button" class="ios-seg-btn active" style="flex:1;" data-tab="ledger">酒量榜</button>
         <button type="button" class="ios-seg-btn" style="flex:1;" data-tab="awards">散场封神榜</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-tab="archives">历史归档</button>
       </div>
       <p id="report-round-summary" class="sheet-subhead"></p>
 
@@ -314,12 +383,37 @@
       <div id="report-tab-awards" class="is-hidden">
         <div id="report-awards-list" class="awards-grid"></div>
         <div class="ios-action-group" style="margin-top:14px;">
+          <button id="btn-generate-poster" class="ios-btn ios-btn-filled" type="button">生成微醺战报长图</button>
           <button id="btn-show-awards" class="ios-btn ios-btn-tinted is-hidden" type="button">全桌同步亮出封神榜</button>
+          <button id="btn-archive-now" class="ios-btn ios-btn-gray is-hidden" type="button">归档本场战绩</button>
         </div>
+      </div>
+
+      <div id="report-tab-archives" class="is-hidden">
+        <div id="archives-list" class="ios-inset-list"></div>
       </div>
     </div>
   </div>
 
-  <script src="/js/app.js?v=6"></script>
+  <!-- 散场战报长图预览抽屉 -->
+  <div id="modal-poster" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-poster"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>今晚微醺战报</h3>
+        <button data-close-modal="modal-poster" class="sheet-done-btn" type="button">完成</button>
+      </div>
+      <p class="sheet-subhead">手机端可直接长按图片保存到相册，发微信群留念</p>
+      <div class="poster-preview-wrap">
+        <img id="poster-preview-img" class="poster-preview-img" alt="今晚微醺战报长图" />
+      </div>
+      <div class="ios-action-group" style="margin-top:14px;">
+        <a id="btn-download-poster" class="ios-btn ios-btn-filled" download="tipsy-report.png" href="#" style="text-decoration:none;">下载高清长图</a>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/app.js?v=7"></script>
 </body>
 </html>

@@ -160,8 +160,48 @@
     playlistIntensityPref: 'WILD',
     pwSelectedTargetId: null,
     promptCatPref: 'SHADY_VOTE',
-    reportTabPref: 'ledger'
+    libraryCatPref: 'SHADY_VOTE',
+    reportTabPref: 'ledger',
+    voiceEnabled: false,
+    promptPacks: [
+      { code: 'CLASSIC', name: '经典全开' },
+      { code: 'ICEBREAKER', name: '微醺破冰' },
+      { code: 'ROAST', name: '熟人互撕' },
+      { code: 'LOVE', name: '暧昧升温' },
+      { code: 'OFFICE', name: '打工人吐槽' }
+    ],
+    displayQrRoomCode: '',
+    lastSpokenKey: ''
   };
+
+  function speakDealer(text) {
+    if (App.role !== 'DISPLAY' || !App.voiceEnabled || !text) return;
+    if (!('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'zh-CN';
+      u.rate = 1.06;
+      window.speechSynthesis.speak(u);
+    } catch (_) {}
+  }
+
+  function packNameOf(code) {
+    const found = (App.promptPacks || []).find((p) => p.code === code);
+    return found ? found.name : (code || '经典全开');
+  }
+
+  async function loadPromptPacks() {
+    try {
+      const res = await fetch('/api/prompts/packs', { cache: 'no-store' });
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list) && list.length) {
+          App.promptPacks = list;
+        }
+      }
+    } catch (_) {}
+  }
 
   function genReqId() {
     return 'r-' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
@@ -655,6 +695,12 @@
       case 'PENALTY_FINALIZED': {
         Sound.alert();
         triggerHapticFlash([140, 60, 180], true);
+        if (env.payload && env.payload.penaltyPlan && Array.isArray(env.payload.penaltyPlan.entries) && env.payload.penaltyPlan.entries.length) {
+          const spoken = env.payload.penaltyPlan.entries.map((e) => `${e.nickname}喝${e.units}杯`).join('，');
+          speakDealer(`本局结算，${spoken}`);
+        } else if (env.payload && env.payload.summaryTitle) {
+          speakDealer(env.payload.summaryTitle);
+        }
         break;
       }
       case 'AWARDS_CEREMONY': {
@@ -664,11 +710,15 @@
         }
         switchReportTab('awards');
         openSheet('modal-report');
+        speakDealer('散场封神榜揭晓！');
         break;
       }
       case 'TOAST': {
         if (env.payload && env.payload.message) {
           showToast(env.payload.message, env.payload.level || 'INFO');
+          if (env.payload.message.startsWith('天灾降临') || env.payload.message.includes('打出【')) {
+            speakDealer(env.payload.message);
+          }
         }
         break;
       }
@@ -723,6 +773,10 @@
     }
     document.getElementById('top-room-code').textContent = snap.roomCode;
     document.getElementById('player-pocket').classList.toggle('is-hidden', snap.viewerRole !== 'PLAYER');
+    const voiceBtn = document.getElementById('btn-voice-toggle');
+    if (voiceBtn) {
+      voiceBtn.classList.toggle('is-hidden', snap.viewerRole !== 'DISPLAY');
+    }
 
     const players = snap.players || [];
     const onlineCount = players.filter((p) => p.online).length;
@@ -1046,6 +1100,26 @@
   }
 
   function renderLobby(snap, onlineCount) {
+    const displayHero = document.getElementById('display-lobby-hero');
+    if (displayHero) {
+      const isDisplay = snap.viewerRole === 'DISPLAY';
+      displayHero.classList.toggle('is-hidden', !isDisplay);
+      if (isDisplay) {
+        document.getElementById('display-big-code').textContent = snap.roomCode;
+        if (App.displayQrRoomCode !== snap.roomCode) {
+          App.displayQrRoomCode = snap.roomCode;
+          document.getElementById('display-qr-img').src = `/api/rooms/${encodeURIComponent(snap.roomCode)}/qrcode.svg`;
+        }
+        const activePack = packNameOf(snap.playlist && snap.playlist.promptPack);
+        const lanText = (App.lanUrls && App.lanUrls.length) ? App.lanUrls[0] : `${location.origin}/r/${snap.roomCode}`;
+        document.getElementById('display-hero-meta').innerHTML = `
+          <span class="effect-chip">在线 ${onlineCount} 人</span>
+          <span class="effect-chip">题包：${escapeHtml(activePack)}</span>
+          <span class="effect-chip">${escapeHtml(lanText)}</span>
+        `;
+      }
+    }
+
     const setupCard = document.getElementById('roguelike-setup-card');
     setupCard.classList.toggle('is-hidden', !snap.selfIsHost);
 
@@ -1057,6 +1131,20 @@
         b.classList.toggle('active', b.getAttribute('data-intensity') === App.playlistIntensityPref);
       });
       document.getElementById('btn-start-playlist').disabled = onlineCount < 2;
+
+      const packBar = document.getElementById('prompt-pack-bar');
+      if (packBar) {
+        const curPack = snap.playlist.promptPack || 'CLASSIC';
+        packBar.innerHTML = (App.promptPacks || []).map((p) =>
+          `<button type="button" class="pack-chip ${p.code === curPack ? 'active' : ''}" data-pack="${escapeHtml(p.code)}">${escapeHtml(p.name)}</button>`
+        ).join('');
+        packBar.querySelectorAll('.pack-chip').forEach((btn) => {
+          btn.onclick = () => {
+            Sound.tap();
+            sendWs('ROOM_COMMAND', { command: 'SET_PROMPT_PACK', packCode: btn.getAttribute('data-pack') });
+          };
+        });
+      }
     }
 
     const titleEl = document.getElementById('lobby-title');
@@ -1152,6 +1240,9 @@
       cancelAnimationFrame(App.blindAnimFrame);
       cancelAnimationFrame(App.cupAnimFrame);
       Sound.settle();
+      if (snap.roomStatus === 'IN_GAME') {
+        speakDealer(`第${snap.roundNumber}局，${game.name}开始`);
+      }
     }
 
     document.getElementById('stage-round-pill').textContent = `第 ${snap.roundNumber} 局`;
@@ -2140,12 +2231,16 @@
   };
 
   function switchReportTab(tab) {
-    App.reportTabPref = tab === 'awards' ? 'awards' : 'ledger';
+    App.reportTabPref = (tab === 'awards' || tab === 'archives') ? tab : 'ledger';
     document.querySelectorAll('#report-tab-seg .ios-seg-btn').forEach((b) => {
       b.classList.toggle('active', b.getAttribute('data-tab') === App.reportTabPref);
     });
     document.getElementById('report-tab-ledger').classList.toggle('is-hidden', App.reportTabPref !== 'ledger');
     document.getElementById('report-tab-awards').classList.toggle('is-hidden', App.reportTabPref !== 'awards');
+    document.getElementById('report-tab-archives').classList.toggle('is-hidden', App.reportTabPref !== 'archives');
+    if (App.reportTabPref === 'archives') {
+      loadArchivesList();
+    }
   }
 
   function renderReportModalContent(report, isHost) {
@@ -2187,6 +2282,269 @@
 
     document.getElementById('btn-reset-stats').classList.toggle('is-hidden', !isHost);
     document.getElementById('btn-show-awards').classList.toggle('is-hidden', !(isHost && awards.length > 0));
+    const archiveBtn = document.getElementById('btn-archive-now');
+    if (archiveBtn) {
+      archiveBtn.classList.toggle('is-hidden', !(isHost && (report.completedRounds || 0) > 0));
+    }
+    const posterBtn = document.getElementById('btn-generate-poster');
+    if (posterBtn) {
+      posterBtn.disabled = rows.length === 0;
+    }
+  }
+
+  async function loadLibraryPrompts() {
+    const listEl = document.getElementById('library-list');
+    const countEl = document.getElementById('library-count-label');
+    if (!listEl) return;
+    listEl.innerHTML = `<div class="library-row"><span class="caption-muted">加载中...</span></div>`;
+    try {
+      const res = await fetch(`/api/prompts?category=${encodeURIComponent(App.libraryCatPref)}`, { cache: 'no-store' });
+      const items = res.ok ? await res.json() : [];
+      if (countEl) countEl.textContent = `已保存题目（${items.length} 条）`;
+      if (!items.length) {
+        listEl.innerHTML = `<div class="library-row"><span class="caption-muted">该分类暂无自定义题目，粘贴几条专属梗吧</span></div>`;
+        return;
+      }
+      listEl.innerHTML = items.map((it) => `
+        <div class="library-row">
+          <span class="library-text">${escapeHtml(it.text)}</span>
+          <button type="button" class="library-del-btn" data-del-prompt="${it.id}">删除</button>
+        </div>
+      `).join('');
+      listEl.querySelectorAll('[data-del-prompt]').forEach((btn) => {
+        btn.onclick = async () => {
+          Sound.tap();
+          const id = btn.getAttribute('data-del-prompt');
+          await fetch(`/api/prompts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          showToast('已删除该条题目');
+          loadLibraryPrompts();
+        };
+      });
+    } catch (_) {
+      listEl.innerHTML = `<div class="library-row"><span class="caption-muted">加载失败，请重试</span></div>`;
+    }
+  }
+
+  function openLibrarySheet() {
+    openSheet('modal-library');
+    loadLibraryPrompts();
+  }
+
+  async function loadArchivesList() {
+    const el = document.getElementById('archives-list');
+    if (!el) return;
+    el.innerHTML = `<div class="library-row"><span class="caption-muted">加载历史归档...</span></div>`;
+    try {
+      const res = await fetch('/api/archives', { cache: 'no-store' });
+      const list = res.ok ? await res.json() : [];
+      if (!list.length) {
+        el.innerHTML = `<div class="library-row"><span class="caption-muted">暂无历史酒局归档，散场点「亮出封神榜」或「归档本场」自动保存</span></div>`;
+        return;
+      }
+      el.innerHTML = list.map((a) => {
+        const dt = new Date(a.createdAtMs);
+        const dateStr = `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+        return `
+          <button type="button" class="archive-row" data-archive-id="${a.id}">
+            <div>
+              <div class="archive-title">房间 ${escapeHtml(a.roomCode)} · ${a.completedRounds} 局 · 共 ${a.totalCups} 杯</div>
+              <div class="archive-meta">${dateStr} · ${a.playerCount} 人 · 锅王：${escapeHtml(a.mvpNickname)}</div>
+            </div>
+            <span class="ios-badge">生成长图</span>
+          </button>
+        `;
+      }).join('');
+      el.querySelectorAll('[data-archive-id]').forEach((btn) => {
+        btn.onclick = async () => {
+          Sound.tap();
+          const id = btn.getAttribute('data-archive-id');
+          try {
+            const detailRes = await fetch(`/api/archives/${encodeURIComponent(id)}`, { cache: 'no-store' });
+            if (detailRes.ok) {
+              const detail = await detailRes.json();
+              openPosterPreview(detail.report, detail.roomCode, detail.createdAtMs);
+            }
+          } catch (_) {
+            showToast('读取归档失败', 'ERROR');
+          }
+        };
+      });
+    } catch (_) {
+      el.innerHTML = `<div class="library-row"><span class="caption-muted">读取归档失败</span></div>`;
+    }
+  }
+
+  function drawRoundedRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function openPosterPreview(report, roomCode, timestampMs) {
+    if (!report) {
+      showToast('暂无战绩数据', 'WARN');
+      return;
+    }
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const rows = report.leaderboard || [];
+    const awards = report.awards || [];
+    const totalCups = Math.round(rows.reduce((sum, r) => sum + (r.totalUnits || 0), 0) * 10) / 10;
+
+    const W = 750;
+    const pad = 40;
+    const kpiH = 112;
+    const awardsSectionH = awards.length ? (52 + awards.length * 86 + 24) : 0;
+    const boardSectionH = 52 + Math.max(1, rows.length) * 64 + 34;
+    const H = 220 + kpiH + 34 + awardsSectionH + boardSectionH + 92;
+
+    const dpr = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    const bg = isDark ? '#0b0b0d' : '#f2f2f7';
+    const cardBg = isDark ? '#1c1c1e' : '#ffffff';
+    const cardSubBg = isDark ? '#2c2c2e' : '#f5f5f9';
+    const label = isDark ? '#f5f5f7' : '#1c1c1e';
+    const subLabel = isDark ? 'rgba(235,235,245,0.62)' : 'rgba(60,60,67,0.62)';
+    const sep = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(60,60,67,0.1)';
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // 顶部标题区
+    const dt = new Date(timestampMs || Date.now());
+    const dateStr = `${dt.getFullYear()}.${String(dt.getMonth() + 1).padStart(2, '0')}.${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    ctx.fillStyle = '#007AFF';
+    ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText(`TIPSY ENGINE · 房间 ${roomCode || '----'}`, pad, 76);
+
+    ctx.fillStyle = label;
+    ctx.font = '800 50px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText('今晚微醺战报', pad, 138);
+
+    ctx.fillStyle = subLabel;
+    ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText(dateStr, pad, 178);
+
+    // 3 格核心数据卡片
+    let y = 212;
+    const kpis = [
+      { title: '完成局数', val: `${report.completedRounds || 0} 局`, color: '#007AFF' },
+      { title: '全桌共饮', val: `${totalCups} 杯`, color: '#FF3B30' },
+      { title: '参战酒友', val: `${rows.length} 人`, color: '#34C759' }
+    ];
+    const gap = 16;
+    const tileW = (W - pad * 2 - gap * 2) / 3;
+    kpis.forEach((k, idx) => {
+      const x = pad + idx * (tileW + gap);
+      drawRoundedRect(ctx, x, y, tileW, kpiH, 22);
+      ctx.fillStyle = cardBg;
+      ctx.fill();
+      ctx.fillStyle = subLabel;
+      ctx.font = '600 20px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.fillText(k.title, x + 22, y + 38);
+      ctx.fillStyle = k.color;
+      ctx.font = '800 34px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.fillText(k.val, x + 22, y + 86);
+    });
+    y += kpiH + 34;
+
+    // 封神榜区块
+    if (awards.length) {
+      ctx.fillStyle = subLabel;
+      ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.fillText('今晚封神榜', pad + 6, y + 26);
+      y += 44;
+
+      awards.forEach((a) => {
+        drawRoundedRect(ctx, pad, y, W - pad * 2, 74, 20);
+        ctx.fillStyle = cardBg;
+        ctx.fill();
+
+        const badgeColor = AWARD_COLORS[a.badgeKey] || '#007AFF';
+        ctx.beginPath();
+        ctx.arc(pad + 38, y + 37, 22, 0, Math.PI * 2);
+        ctx.fillStyle = badgeColor;
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(initialOf(a.title), pad + 38, y + 45);
+        ctx.textAlign = 'left';
+
+        ctx.fillStyle = label;
+        ctx.font = '700 24px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.fillText(a.title, pad + 76, y + 33);
+
+        ctx.fillStyle = subLabel;
+        ctx.font = '500 19px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.fillText(a.detail || '', pad + 76, y + 60);
+
+        ctx.fillStyle = badgeColor;
+        ctx.font = '800 25px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(a.nickname || '', W - pad - 22, y + 45);
+        ctx.textAlign = 'left';
+
+        y += 86;
+      });
+      y += 20;
+    }
+
+    // 酒量排行榜区块
+    ctx.fillStyle = subLabel;
+    ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText('全桌酒量排行', pad + 6, y + 26);
+    y += 44;
+
+    const listH = Math.max(1, rows.length) * 64 + 12;
+    drawRoundedRect(ctx, pad, y, W - pad * 2, listH, 22);
+    ctx.fillStyle = cardBg;
+    ctx.fill();
+
+    const maxUnits = Math.max(0.5, ...rows.map((r) => r.totalUnits || 0));
+    rows.forEach((r, idx) => {
+      const rowY = y + 6 + idx * 64;
+      if (idx > 0) {
+        ctx.fillStyle = sep;
+        ctx.fillRect(pad + 22, rowY, W - pad * 2 - 44, 1);
+      }
+      const barPct = Math.min(1, (r.totalUnits || 0) / maxUnits);
+      if (barPct > 0) {
+        drawRoundedRect(ctx, pad + 12, rowY + 8, Math.max(24, (W - pad * 2 - 24) * barPct), 48, 12);
+        ctx.fillStyle = idx === 0 ? 'rgba(255,59,48,0.12)' : cardSubBg;
+        ctx.fill();
+      }
+      ctx.fillStyle = idx === 0 && r.totalUnits > 0 ? '#FF3B30' : label;
+      ctx.font = '700 24px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.fillText(`${idx + 1}. ${r.nickname}`, pad + 26, rowY + 40);
+
+      ctx.textAlign = 'right';
+      ctx.fillText(`${r.totalUnits} 杯 · ${r.penaltyCount} 次`, W - pad - 26, rowY + 40);
+      ctx.textAlign = 'left';
+    });
+    y += listH + 46;
+
+    // 底部水印
+    ctx.fillStyle = subLabel;
+    ctx.font = '500 20px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('酒局房间 · 线下聚会微醺引擎', W / 2, y);
+    ctx.textAlign = 'left';
+
+    const dataUrl = canvas.toDataURL('image/png');
+    document.getElementById('poster-preview-img').src = dataUrl;
+    const dl = document.getElementById('btn-download-poster');
+    dl.href = dataUrl;
+    dl.download = `tipsy-report-${roomCode || 'party'}.png`;
+    openSheet('modal-poster');
   }
 
   function escapeHtml(str) {
@@ -2200,6 +2558,20 @@
 
   function initBindings() {
     applyTheme(localStorage.getItem(THEME_KEY) || 'light');
+    loadPromptPacks();
+
+    const voiceToggle = document.getElementById('btn-voice-toggle');
+    if (voiceToggle) {
+      voiceToggle.onclick = () => {
+        Sound.unlock();
+        Sound.tap();
+        App.voiceEnabled = !App.voiceEnabled;
+        voiceToggle.textContent = App.voiceEnabled ? '语音 开' : '语音 关';
+        if (App.voiceEnabled) {
+          speakDealer('荷官语音播报已开启');
+        }
+      };
+    }
 
     document.getElementById('btn-theme-toggle').onclick = () => {
       Sound.tap();
@@ -2408,6 +2780,10 @@
     document.getElementById('btn-room-share').onclick = () => {
       Sound.tap();
       document.getElementById('share-big-code').textContent = App.roomCode;
+      const qrImg = document.getElementById('share-qr-img');
+      if (qrImg) {
+        qrImg.src = `/api/rooms/${encodeURIComponent(App.roomCode)}/qrcode.svg`;
+      }
       const list = document.getElementById('share-urls-list');
       const currentJoinUrl = `${location.origin}/r/${App.roomCode}`;
       const urls = App.lanUrls.length ? App.lanUrls : [currentJoinUrl];
@@ -2451,6 +2827,88 @@
       sendWs('ROOM_COMMAND', { command: 'SHOW_AWARDS' });
     };
 
+    const posterBtn = document.getElementById('btn-generate-poster');
+    if (posterBtn) {
+      posterBtn.onclick = () => {
+        Sound.tap();
+        if (App.snapshot && App.snapshot.report) {
+          openPosterPreview(App.snapshot.report, App.roomCode, Date.now());
+        }
+      };
+    }
+
+    const archiveNowBtn = document.getElementById('btn-archive-now');
+    if (archiveNowBtn) {
+      archiveNowBtn.onclick = async () => {
+        Sound.tap();
+        try {
+          const res = await fetch(`/api/rooms/${encodeURIComponent(App.roomCode)}/archive`, { method: 'POST' });
+          if (res.ok) {
+            showToast('本场战绩已保存到历史归档');
+          } else {
+            const err = await res.json().catch(() => null);
+            showToast((err && err.message) || '归档失败', 'ERROR');
+          }
+        } catch (_) {
+          showToast('归档请求失败', 'ERROR');
+        }
+      };
+    }
+
+    // 永久题库管理绑定
+    const openLibBtn = document.getElementById('btn-open-library');
+    if (openLibBtn) {
+      openLibBtn.onclick = () => { Sound.tap(); openLibrarySheet(); };
+    }
+    const jumpLibBtn = document.getElementById('btn-jump-library');
+    if (jumpLibBtn) {
+      jumpLibBtn.onclick = () => {
+        Sound.tap();
+        closeSheet('modal-prompt');
+        openLibrarySheet();
+      };
+    }
+    document.querySelectorAll('#library-cat-seg .ios-seg-btn').forEach((btn) => {
+      btn.onclick = () => {
+        Sound.tap();
+        App.libraryCatPref = btn.getAttribute('data-cat');
+        document.querySelectorAll('#library-cat-seg .ios-seg-btn').forEach((b) =>
+          b.classList.toggle('active', b === btn)
+        );
+        loadLibraryPrompts();
+      };
+    });
+    const batchImportBtn = document.getElementById('btn-batch-import');
+    if (batchImportBtn) {
+      batchImportBtn.onclick = async () => {
+        Sound.tap();
+        const ta = document.getElementById('input-batch-prompts');
+        const text = ta.value.trim();
+        if (!text) {
+          showToast('请先输入或粘贴题目（每行一条）', 'WARN');
+          return;
+        }
+        try {
+          const res = await fetch('/api/prompts/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ category: App.libraryCatPref, text })
+          });
+          if (res.ok) {
+            const result = await res.json();
+            ta.value = '';
+            showToast(`成功导入 ${result.added} 条${result.skipped ? `（跳过 ${result.skipped} 条）` : ''}`);
+            loadLibraryPrompts();
+          } else {
+            const err = await res.json().catch(() => null);
+            showToast((err && err.message) || '导入失败', 'ERROR');
+          }
+        } catch (_) {
+          showToast('网络请求失败', 'ERROR');
+        }
+      };
+    }
+
     // 匿名投稿抽屉绑定
     const PROMPT_PLACEHOLDERS = {
       SHADY_VOTE: '例如：在座谁最像会偷吃朋友外卖还不承认的人？',
@@ -2487,7 +2945,8 @@
         input.focus();
         return;
       }
-      sendWs('SUBMIT_PROMPT', { category: App.promptCatPref, text });
+      const persist = !!document.getElementById('toggle-persist-prompt').checked;
+      sendWs('SUBMIT_PROMPT', { category: App.promptCatPref, text, persist });
       input.value = '';
       closeSheet('modal-prompt');
     };

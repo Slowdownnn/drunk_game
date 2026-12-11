@@ -7,11 +7,15 @@ import com.tipsy.engine.room.GameRegistry;
 import com.tipsy.engine.room.RoomActor;
 import com.tipsy.engine.room.RoomManager;
 import com.tipsy.engine.spi.GameDescriptor;
+import com.tipsy.engine.storage.MatchArchiveService;
+import com.tipsy.engine.storage.PromptLibraryService;
 import com.tipsy.engine.transport.dto.C2SEnvelope;
 import com.tipsy.engine.transport.dto.S2CEnvelope;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -46,11 +50,21 @@ public class RoomController {
     private final Clock clock;
     private final RoomManager roomManager;
     private final GameRegistry gameRegistry;
+    private final PromptLibraryService promptLibraryService;
+    private final MatchArchiveService matchArchiveService;
 
-    public RoomController(Clock clock, RoomManager roomManager, GameRegistry gameRegistry) {
+    public RoomController(
+            Clock clock,
+            RoomManager roomManager,
+            GameRegistry gameRegistry,
+            PromptLibraryService promptLibraryService,
+            MatchArchiveService matchArchiveService
+    ) {
         this.clock = clock;
         this.roomManager = roomManager;
         this.gameRegistry = gameRegistry;
+        this.promptLibraryService = promptLibraryService;
+        this.matchArchiveService = matchArchiveService;
     }
 
     @GetMapping("/healthz")
@@ -120,6 +134,77 @@ public class RoomController {
     ) {
         RoomActor room = roomManager.getRequiredRoom(roomCode);
         return ResponseEntity.ok(joinFuture(room.dispatchHttpEnvelope(playerToken, envelope)));
+    }
+
+    @GetMapping(value = "/api/rooms/{roomCode}/qrcode.svg", produces = "image/svg+xml;charset=UTF-8")
+    public ResponseEntity<String> roomQrCodeSvg(
+            @PathVariable String roomCode,
+            @RequestParam(required = false) String url,
+            HttpServletRequest request
+    ) {
+        RoomActor room = roomManager.getRequiredRoom(roomCode);
+        String targetUrl;
+        if (url != null && (url.startsWith("http://") || url.startsWith("https://")) && url.length() <= 240) {
+            targetUrl = url;
+        } else {
+            int port = request.getServerPort();
+            List<String> lanIps = detectLanIpv4Addresses();
+            if (!lanIps.isEmpty()) {
+                targetUrl = "http://" + lanIps.getFirst() + ":" + port + "/r/" + room.roomCode();
+            } else {
+                String scheme = request.getScheme();
+                String host = request.getServerName();
+                targetUrl = scheme + "://" + host + ((port == 80 || port == 443) ? "" : ":" + port) + "/r/" + room.roomCode();
+            }
+        }
+        String svg = QrCodeSvgGenerator.generateSvg(targetUrl);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("image/svg+xml;charset=UTF-8"))
+                .body(svg);
+    }
+
+    @GetMapping("/api/prompts/packs")
+    public List<PromptLibraryService.PromptPackMeta> listPromptPacks() {
+        return promptLibraryService.listPacks();
+    }
+
+    @GetMapping("/api/prompts")
+    public List<PromptLibraryService.CustomPromptDto> listCustomPrompts(
+            @RequestParam(defaultValue = "ALL") String category
+    ) {
+        return promptLibraryService.listCustomPrompts(category);
+    }
+
+    @PostMapping("/api/prompts")
+    public PromptLibraryService.CustomPromptDto addCustomPrompt(@RequestBody PromptCreateRequest req) {
+        return promptLibraryService.addCustomPrompt(req.category(), req.text());
+    }
+
+    @PostMapping("/api/prompts/batch")
+    public PromptLibraryService.BatchImportResult batchImportPrompts(@RequestBody PromptCreateRequest req) {
+        return promptLibraryService.batchImport(req.category(), req.text());
+    }
+
+    @DeleteMapping("/api/prompts/{id}")
+    public ResponseEntity<Void> deleteCustomPrompt(@PathVariable long id) {
+        promptLibraryService.deleteCustomPrompt(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/api/rooms/{roomCode}/archive")
+    public MatchArchiveService.ArchiveSummaryDto archiveRoomReport(@PathVariable String roomCode) {
+        RoomActor room = roomManager.getRequiredRoom(roomCode);
+        return joinFuture(room.archiveCurrentReport());
+    }
+
+    @GetMapping("/api/archives")
+    public List<MatchArchiveService.ArchiveSummaryDto> listArchives() {
+        return matchArchiveService.listRecentArchives(20);
+    }
+
+    @GetMapping("/api/archives/{id}")
+    public MatchArchiveService.ArchiveDetailDto getArchiveDetail(@PathVariable long id) {
+        return matchArchiveService.getArchiveDetail(id);
     }
 
     @GetMapping("/r/{roomCode}")
@@ -200,6 +285,12 @@ public class RoomController {
             String roomCode,
             String status,
             List<String> lanJoinUrls
+    ) {
+    }
+
+    public record PromptCreateRequest(
+            String category,
+            String text
     ) {
     }
 }

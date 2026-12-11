@@ -4,6 +4,8 @@ import com.tipsy.engine.common.ErrorCode;
 import com.tipsy.engine.common.TipsyException;
 import com.tipsy.engine.pipeline.PenaltyPipeline;
 import com.tipsy.engine.playlist.PlaylistOrchestrator;
+import com.tipsy.engine.storage.MatchArchiveService;
+import com.tipsy.engine.storage.PromptLibraryService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -37,6 +39,8 @@ public class RoomManager {
     private final PenaltyPipeline penaltyPipeline;
     private final RoomOutboundPort outboundPort;
     private final ScheduledExecutorService scheduler;
+    private final PromptLibraryService promptLibraryService;
+    private final MatchArchiveService matchArchiveService;
 
     private final Map<String, RoomActor> rooms = new ConcurrentHashMap<>();
     private final AtomicLong tickCounter = new AtomicLong(0);
@@ -49,7 +53,9 @@ public class RoomManager {
             PlaylistOrchestrator playlistOrchestrator,
             PenaltyPipeline penaltyPipeline,
             RoomOutboundPort outboundPort,
-            ScheduledExecutorService roomTickScheduler
+            ScheduledExecutorService roomTickScheduler,
+            PromptLibraryService promptLibraryService,
+            MatchArchiveService matchArchiveService
     ) {
         this.clock = clock;
         this.gameRegistry = gameRegistry;
@@ -58,6 +64,8 @@ public class RoomManager {
         this.penaltyPipeline = penaltyPipeline;
         this.outboundPort = outboundPort;
         this.scheduler = roomTickScheduler;
+        this.promptLibraryService = promptLibraryService;
+        this.matchArchiveService = matchArchiveService;
     }
 
     @PostConstruct
@@ -85,7 +93,9 @@ public class RoomManager {
                     playlistOrchestrator,
                     penaltyPipeline,
                     outboundPort,
-                    new Random()
+                    new Random(),
+                    promptLibraryService,
+                    matchArchiveService
             );
             if (rooms.putIfAbsent(code, candidate) == null) {
                 log.info("Created new room: roomCode={}", code);

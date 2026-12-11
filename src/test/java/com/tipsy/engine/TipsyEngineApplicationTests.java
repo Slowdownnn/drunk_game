@@ -179,6 +179,99 @@ class TipsyEngineApplicationTests {
         }
     }
 
+    @Test
+    void phase3QrCodePromptLibraryAndMatchArchiveEndpointsWorkEndToEnd() throws Exception {
+        ResponseEntity<RoomController.CreateRoomResponse> created =
+                restTemplate.postForEntity("/api/rooms", null, RoomController.CreateRoomResponse.class);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.OK);
+        String roomCode = created.getBody().roomCode();
+
+        // 1. Offline QR Code SVG endpoint
+        ResponseEntity<String> qrResp = restTemplate.getForEntity(
+                "/api/rooms/" + roomCode + "/qrcode.svg", String.class);
+        assertThat(qrResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(qrResp.getHeaders().getContentType().toString()).contains("image/svg+xml");
+        assertThat(qrResp.getBody()).contains("<svg").contains("<path");
+
+        // 2. Theme packs & persistent custom prompt batch import / list / delete
+        ResponseEntity<String> packsResp = restTemplate.getForEntity("/api/prompts/packs", String.class);
+        assertThat(packsResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(objectMapper.readTree(packsResp.getBody())).hasSize(5);
+
+        HttpHeaders jsonHeaders = new HttpHeaders();
+        jsonHeaders.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<String> batchResp = restTemplate.postForEntity(
+                "/api/prompts/batch",
+                new HttpEntity<>(Map.of("category", "SHADY_VOTE", "text", "测试熟人专属题目甲？\n测试熟人专属题目乙？"), jsonHeaders),
+                String.class
+        );
+        assertThat(batchResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(objectMapper.readTree(batchResp.getBody()).path("added").asInt()).isEqualTo(2);
+
+        ResponseEntity<String> listPromptsResp = restTemplate.getForEntity("/api/prompts?category=SHADY_VOTE", String.class);
+        JsonNode savedPrompts = objectMapper.readTree(listPromptsResp.getBody());
+        assertThat(savedPrompts.size()).isGreaterThanOrEqualTo(2);
+        long firstPromptId = savedPrompts.get(0).path("id").asLong();
+        restTemplate.delete("/api/prompts/" + firstPromptId);
+
+        // 3. Play 1 quick round and archive match report to H2
+        try (JoinedWs p1 = joinViaWebSocket(roomCode, "甲");
+             JoinedWs p2 = joinViaWebSocket(roomCode, "乙")) {
+            HttpHeaders p1Headers = new HttpHeaders();
+            p1Headers.setContentType(MediaType.APPLICATION_JSON);
+            p1Headers.set("X-Player-Token", p1.token());
+            HttpHeaders p2Headers = new HttpHeaders();
+            p2Headers.setContentType(MediaType.APPLICATION_JSON);
+            p2Headers.set("X-Player-Token", p2.token());
+
+            // Switch theme pack
+            ResponseEntity<String> packSwitch = restTemplate.postForEntity(
+                    "/api/rooms/" + roomCode + "/dispatch",
+                    new HttpEntity<>(new C2SEnvelope("ROOM_COMMAND", "pack-1", 1, System.currentTimeMillis(),
+                            Map.of("command", "SET_PROMPT_PACK", "packCode", "ROAST")), p1Headers),
+                    String.class
+            );
+            assertThat(objectMapper.readTree(packSwitch.getBody())
+                    .path("payload").path("playlist").path("promptPack").asText()).isEqualTo("ROAST");
+
+            // Disable modifiers and run 1 Blind777 round so it settles cleanly
+            restTemplate.postForEntity("/api/rooms/" + roomCode + "/dispatch",
+                    new HttpEntity<>(new C2SEnvelope("ROOM_COMMAND", "mod-off", 1, System.currentTimeMillis(),
+                            Map.of("command", "SET_ROGUELIKE_CONFIG", "modifiersEnabled", false)), p1Headers),
+                    String.class);
+
+            ResponseEntity<String> started = restTemplate.postForEntity("/api/rooms/" + roomCode + "/dispatch",
+                    new HttpEntity<>(new C2SEnvelope("ROOM_COMMAND", "st-arch", 1, System.currentTimeMillis(),
+                            Map.of("command", "START_GAME", "gameId", "blind_777")), p1Headers),
+                    String.class);
+            int pv = objectMapper.readTree(started.getBody()).path("phaseVersion").asInt();
+
+            restTemplate.postForEntity("/api/rooms/" + roomCode + "/dispatch",
+                    new HttpEntity<>(new C2SEnvelope("GAME_ACTION", "b-1", pv, System.currentTimeMillis(),
+                            Map.of("actionType", "SUBMIT_TIME", "elapsedMs", 7760)), p1Headers),
+                    String.class);
+            restTemplate.postForEntity("/api/rooms/" + roomCode + "/dispatch",
+                    new HttpEntity<>(new C2SEnvelope("GAME_ACTION", "b-2", pv, System.currentTimeMillis(),
+                            Map.of("actionType", "SUBMIT_TIME", "elapsedMs", 9500)), p2Headers),
+                    String.class);
+
+            // Archive report & query archives list + detail
+            ResponseEntity<String> archived = restTemplate.postForEntity(
+                    "/api/rooms/" + roomCode + "/archive", null, String.class);
+            assertThat(archived.getStatusCode()).isEqualTo(HttpStatus.OK);
+            long archiveId = objectMapper.readTree(archived.getBody()).path("id").asLong();
+            assertThat(archiveId).isGreaterThan(0);
+
+            ResponseEntity<String> archivesList = restTemplate.getForEntity("/api/archives", String.class);
+            assertThat(archivesList.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(objectMapper.readTree(archivesList.getBody()).size()).isGreaterThanOrEqualTo(1);
+
+            ResponseEntity<String> archiveDetail = restTemplate.getForEntity("/api/archives/" + archiveId, String.class);
+            assertThat(archiveDetail.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(objectMapper.readTree(archiveDetail.getBody()).path("roomCode").asText()).isEqualTo(roomCode);
+        }
+    }
+
     private record JoinedWs(String token, WebSocket ws) implements AutoCloseable {
         @Override
         public void close() throws Exception {

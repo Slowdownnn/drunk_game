@@ -79,8 +79,12 @@ public sealed interface RoomCommand permits
             String sessionId,
             String reqId,
             String category,
-            String text
+            String text,
+            boolean persist
     ) implements RoomCommand {
+        public SubmitPromptCommand(String sessionId, String reqId, String category, String text) {
+            this(sessionId, reqId, category, text, false);
+        }
     }
 
     record SyncCommand(

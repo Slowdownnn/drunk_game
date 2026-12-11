@@ -21,6 +21,8 @@ import com.tipsy.engine.spi.PlayerAction;
 import com.tipsy.engine.spi.PlayerRef;
 import com.tipsy.engine.spi.RoomSnapshot;
 import com.tipsy.engine.spi.SideQuest;
+import com.tipsy.engine.storage.MatchArchiveService;
+import com.tipsy.engine.storage.PromptLibraryService;
 import com.tipsy.engine.transport.dto.C2SEnvelope;
 import com.tipsy.engine.transport.dto.S2CEnvelope;
 import org.slf4j.Logger;
@@ -68,6 +70,8 @@ public class RoomActor {
     private final PenaltyPipeline penaltyPipeline;
     private final RoomOutboundPort outboundPort;
     private final RandomGenerator random;
+    private final PromptLibraryService promptLibraryService;
+    private final MatchArchiveService matchArchiveService;
     private final ExecutorService mailbox;
 
     private final AtomicBoolean tickQueued = new AtomicBoolean(false);
@@ -120,6 +124,7 @@ public class RoomActor {
     private String lastSummaryTitle;
     private PenaltyPlan lastPenaltyPlan;
     private S2CEnvelope capturedHttpReply = null;
+    private int lastArchivedCompletedRounds = -1;
 
     public RoomActor(
             String roomCode,
@@ -129,7 +134,7 @@ public class RoomActor {
             RoomOutboundPort outboundPort
     ) {
         this(roomCode, clock, gameRegistry, RoguelikeRegistry.empty(), new PlaylistOrchestrator(),
-                penaltyPipeline, outboundPort, new Random());
+                penaltyPipeline, outboundPort, new Random(), null, null);
     }
 
     public RoomActor(
@@ -142,6 +147,22 @@ public class RoomActor {
             RoomOutboundPort outboundPort,
             RandomGenerator random
     ) {
+        this(roomCode, clock, gameRegistry, roguelikeRegistry, playlistOrchestrator,
+                penaltyPipeline, outboundPort, random, null, null);
+    }
+
+    public RoomActor(
+            String roomCode,
+            Clock clock,
+            GameRegistry gameRegistry,
+            RoguelikeRegistry roguelikeRegistry,
+            PlaylistOrchestrator playlistOrchestrator,
+            PenaltyPipeline penaltyPipeline,
+            RoomOutboundPort outboundPort,
+            RandomGenerator random,
+            PromptLibraryService promptLibraryService,
+            MatchArchiveService matchArchiveService
+    ) {
         this.roomCode = Objects.requireNonNull(roomCode);
         this.clock = Objects.requireNonNull(clock);
         this.gameRegistry = Objects.requireNonNull(gameRegistry);
@@ -150,7 +171,9 @@ public class RoomActor {
         this.penaltyPipeline = Objects.requireNonNull(penaltyPipeline);
         this.outboundPort = Objects.requireNonNull(outboundPort);
         this.random = Objects.requireNonNull(random);
-        this.questionDeck = new RoomQuestionDeck(this.random);
+        this.promptLibraryService = promptLibraryService;
+        this.matchArchiveService = matchArchiveService;
+        this.questionDeck = new RoomQuestionDeck(this.random, promptLibraryService);
         Instant now = clock.instant();
         this.lastActiveAt = now;
         this.allDisconnectedSince = now;
@@ -277,9 +300,12 @@ public class RoomActor {
                                 httpSid, env.reqId(), env.payloadString("action"), env.payloadString("targetPlayerId"), approve
                         );
                     }
-                    case "SUBMIT_PROMPT" -> new RoomCommand.SubmitPromptCommand(
-                            httpSid, env.reqId(), env.payloadString("category"), env.payloadString("text")
-                    );
+                    case "SUBMIT_PROMPT" -> {
+                        boolean persist = Boolean.parseBoolean(String.valueOf(env.safePayload().getOrDefault("persist", false)));
+                        yield new RoomCommand.SubmitPromptCommand(
+                                httpSid, env.reqId(), env.payloadString("category"), env.payloadString("text"), persist
+                        );
+                    }
                     default -> throw new TipsyException(ErrorCode.BAD_PROTOCOL, "不支持的 HTTP 动作类型: " + type);
                 };
 
@@ -345,6 +371,25 @@ public class RoomActor {
                 future.complete(null);
             } catch (Throwable t) {
                 log.error("Unexpected error in RoomActor mailbox", t);
+                future.completeExceptionally(t);
+            }
+        });
+        return future;
+    }
+
+    public CompletableFuture<MatchArchiveService.ArchiveSummaryDto> archiveCurrentReport() {
+        if (matchArchiveService == null) {
+            return CompletableFuture.failedFuture(new TipsyException(ErrorCode.INTERNAL_ERROR, "战报归档服务未启用"));
+        }
+        CompletableFuture<MatchArchiveService.ArchiveSummaryDto> future = new CompletableFuture<>();
+        mailbox.execute(() -> {
+            try {
+                Instant now = clock.instant();
+                RoomReportTracker.ReportView report = reportTracker.toView();
+                MatchArchiveService.ArchiveSummaryDto saved = matchArchiveService.archiveReport(roomCode, report, now);
+                lastArchivedCompletedRounds = report.completedRounds();
+                future.complete(saved);
+            } catch (Throwable t) {
                 future.completeExceptionally(t);
             }
         });
@@ -620,14 +665,37 @@ public class RoomActor {
                     String targetId = params.get("targetPlayerId") != null ? String.valueOf(params.get("targetPlayerId")) : null;
                     kickPlayer(caller, targetId, cmd.reqId(), now);
                 }
+                case "SET_PROMPT_PACK" -> {
+                    String packCode = params.get("packCode") != null ? String.valueOf(params.get("packCode")) : null;
+                    String active = questionDeck.setPackCode(packCode);
+                    String packName = promptLibraryService != null
+                            ? promptLibraryService.listPacks().stream()
+                                    .filter(p -> p.code().equals(active))
+                                    .map(PromptLibraryService.PromptPackMeta::name)
+                                    .findFirst().orElse(active)
+                            : active;
+                    broadcastToast("主题题包已切换为【" + packName + "】", "INFO", now);
+                    broadcastSnapshots(cmd.reqId(), now);
+                }
                 case "RESET_STATS" -> {
                     reportTracker.reset();
+                    lastArchivedCompletedRounds = -1;
                     playersById.values().forEach(p -> reportTracker.ensurePlayer(p.playerId(), p.nickname()));
                     broadcastToast("酒量记账已清零", "INFO", now);
                     broadcastSnapshots(cmd.reqId(), now);
                 }
                 case "SHOW_AWARDS" -> {
-                    broadcastEvent("AWARDS_CEREMONY", cmd.reqId(), reportTracker.toView(), now);
+                    RoomReportTracker.ReportView report = reportTracker.toView();
+                    if (matchArchiveService != null
+                            && report.completedRounds() > 0
+                            && lastArchivedCompletedRounds != report.completedRounds()) {
+                        try {
+                            matchArchiveService.archiveReport(roomCode, report, now);
+                            lastArchivedCompletedRounds = report.completedRounds();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    broadcastEvent("AWARDS_CEREMONY", cmd.reqId(), report, now);
                 }
                 default -> throw new TipsyException(ErrorCode.INVALID_STAGE, "未知的房主指令: " + action);
             }
@@ -917,8 +985,17 @@ public class RoomActor {
                 return;
             }
             questionDeck.submitCustomPrompt(cmd.category(), cmd.text());
-            log.info("Custom prompt queued by {}: category={}", caller.playerId(), cmd.category());
-            broadcastToast("收到一条匿名投稿，将在后续对局优先抽中", "INFO", now);
+            if (cmd.persist() && promptLibraryService != null) {
+                try {
+                    promptLibraryService.addCustomPrompt(cmd.category(), cmd.text());
+                } catch (TipsyException ignored) {
+                }
+            }
+            log.info("Custom prompt queued by {}: category={}, persist={}", caller.playerId(), cmd.category(), cmd.persist());
+            String toast = cmd.persist()
+                    ? "收到一条匿名投稿，已优先入队并保存到永久题库"
+                    : "收到一条匿名投稿，将在后续对局优先抽中";
+            broadcastToast(toast, "INFO", now);
             broadcastSnapshots(cmd.reqId(), now);
         } catch (TipsyException ex) {
             sendError(cmd.sessionId(), cmd.reqId(), ex.errorCode(), ex.getMessage(), now);
@@ -1559,7 +1636,8 @@ public class RoomActor {
                 modifiersEnabled,
                 autoQuestsEnabled,
                 currentRoundBonusUnits,
-                currentRoundBonusLabel
+                currentRoundBonusLabel,
+                questionDeck.activePackCode()
         );
 
         return new SharedSnapshotContext(
@@ -1801,7 +1879,8 @@ public class RoomActor {
             boolean modifiersEnabled,
             boolean autoQuestsEnabled,
             double roundBonusUnits,
-            String roundBonusLabel
+            String roundBonusLabel,
+            String promptPack
     ) {
     }
 

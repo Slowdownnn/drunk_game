@@ -2198,3 +2198,267 @@ body.bomb-danger-mode .radar-core {
   color: var(--ios-blue);
   flex-shrink: 0;
 }
+
+
+/* --- Phase 3: 扫码二维码、桌面公屏气氛组、主题题包、永久题库与战报海报 --- */
+
+.qr-frame {
+  width: 176px;
+  height: 176px;
+  padding: 10px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 0.5px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qr-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.qr-frame-lg {
+  width: 210px;
+  height: 210px;
+  padding: 12px;
+  border-radius: 22px;
+}
+
+.display-hero-card {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  background: var(--ios-card);
+  border-radius: 24px;
+  padding: 24px 28px;
+  margin-bottom: 22px;
+  border: 0.5px solid var(--ios-border);
+  box-shadow: var(--ios-shadow-card);
+}
+
+.display-qr-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.display-info-col {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.display-code-digits {
+  font-size: 56px;
+  font-weight: 800;
+  letter-spacing: 8px;
+  line-height: 1.1;
+  margin: 10px 0 8px;
+  color: var(--ios-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.display-hero-sub {
+  margin: 0 0 14px;
+  font-size: 16px;
+  color: var(--ios-label-secondary);
+  line-height: 1.45;
+}
+
+.display-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .display-hero-card {
+    flex-direction: column;
+    text-align: center;
+    padding: 20px;
+  }
+  .display-info-col {
+    text-align: center;
+  }
+  .display-hero-meta {
+    justify-content: center;
+  }
+}
+
+/* 桌面横屏 DISPLAY 大屏放大优化 */
+body.display-mode .ios-container {
+  max-width: 960px;
+  padding-bottom: 40px;
+}
+
+body.display-mode .ios-navbar-inner {
+  max-width: 960px;
+}
+
+body.display-mode .ios-stage-card {
+  min-height: 440px;
+  padding: 36px 32px;
+}
+
+body.display-mode .stage-title {
+  font-size: 28px;
+}
+
+body.display-mode .poker-card {
+  width: 152px;
+  height: 208px;
+  border-radius: 20px;
+  padding: 14px 16px;
+}
+
+body.display-mode .poker-corner,
+body.display-mode .poker-corner-bottom {
+  font-size: 22px;
+}
+
+body.display-mode .poker-center-suit {
+  font-size: 62px;
+}
+
+body.display-mode .receipt-name {
+  font-size: 22px;
+}
+
+body.display-mode .receipt-cups-badge {
+  font-size: 20px;
+  padding: 8px 18px;
+}
+
+/* 主题题包选择条 */
+.setting-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.setting-stack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pack-chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.pack-chip {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0.5px solid var(--ios-separator);
+  background: var(--ios-card-secondary);
+  color: var(--ios-label-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.18s, color 0.18s, border-color 0.18s, transform 0.14s var(--ease-spring);
+}
+
+.pack-chip:active {
+  transform: scale(0.94);
+}
+
+.pack-chip.active {
+  background: var(--ios-blue-soft);
+  border-color: rgba(0, 122, 255, 0.35);
+  color: var(--ios-blue);
+}
+
+/* 永久题库列表与历史归档列表 */
+.library-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.library-row + .library-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+.library-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--ios-label);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.library-del-btn {
+  flex-shrink: 0;
+  border: none;
+  background: var(--ios-red-soft);
+  color: var(--ios-red);
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.archive-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ios-label);
+}
+
+.archive-row + .archive-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+.archive-row:active {
+  background: var(--ios-grouped-hover);
+}
+
+.archive-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.archive-meta {
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+}
+
+/* 战报长图预览 */
+.poster-preview-wrap {
+  width: 100%;
+  max-height: 58vh;
+  overflow-y: auto;
+  border-radius: 18px;
+  border: 0.5px solid var(--ios-border);
+  background: var(--ios-card-secondary);
+  padding: 8px;
+}
+
+.poster-preview-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 14px;
+}

@@ -3,6 +3,7 @@ package com.tipsy.engine.room;
 import com.tipsy.engine.common.ErrorCode;
 import com.tipsy.engine.common.TipsyException;
 import com.tipsy.engine.spi.QuestionSupplier;
+import com.tipsy.engine.storage.PromptLibraryService;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -28,13 +29,36 @@ public class RoomQuestionDeck implements QuestionSupplier {
     public static final String CAT_TEAM_SYNC = "TEAM_SYNC";
 
     private final RandomGenerator random;
+    private final PromptLibraryService promptLibrary;
     private final Map<String, Deque<String>> customQueues = new HashMap<>();
     private final Map<String, Deque<String>> shuffledBuiltIns = new HashMap<>();
     private final Map<String, Set<String>> recentCustomDedup = new HashMap<>();
+    private final Map<String, Set<String>> usedPersistentPrompts = new HashMap<>();
+    private String activePackCode = PromptLibraryService.PACK_CLASSIC;
     private int totalCustomQueued = 0;
 
     public RoomQuestionDeck(RandomGenerator random) {
+        this(random, null);
+    }
+
+    public RoomQuestionDeck(RandomGenerator random, PromptLibraryService promptLibrary) {
         this.random = random;
+        this.promptLibrary = promptLibrary;
+    }
+
+    public String activePackCode() {
+        return activePackCode;
+    }
+
+    public String setPackCode(String packCode) {
+        String normalized = promptLibrary != null
+                ? promptLibrary.normalizePackCode(packCode)
+                : (packCode == null || packCode.isBlank() ? PromptLibraryService.PACK_CLASSIC : packCode.trim().toUpperCase());
+        if (!normalized.equals(this.activePackCode)) {
+            this.activePackCode = normalized;
+            this.shuffledBuiltIns.clear();
+        }
+        return this.activePackCode;
     }
 
     public void submitCustomPrompt(String category, String rawText) {
@@ -70,16 +94,37 @@ public class RoomQuestionDeck implements QuestionSupplier {
             return new PickedPrompt(customQ.pollFirst(), true);
         }
 
+        // 优先从 H2 持久化自定义题库中不放回抽取
+        if (promptLibrary != null) {
+            List<String> persisted = promptLibrary.listCustomTextsByCategory(cat);
+            if (!persisted.isEmpty()) {
+                Set<String> used = usedPersistentPrompts.computeIfAbsent(cat, k -> new HashSet<>());
+                List<String> unused = persisted.stream().filter(t -> !used.contains(t)).toList();
+                if (!unused.isEmpty()) {
+                    String picked = unused.get(random.nextInt(unused.size()));
+                    used.add(picked);
+                    return new PickedPrompt(picked, true);
+                }
+            }
+        }
+
         Deque<String> deck = shuffledBuiltIns.computeIfAbsent(cat, k -> new ArrayDeque<>());
         if (deck.isEmpty()) {
-            List<String> copy = new ArrayList<>(builtInPool);
+            List<String> source = builtInPool;
+            if (promptLibrary != null && !PromptLibraryService.PACK_CLASSIC.equals(activePackCode)) {
+                List<String> packPool = promptLibrary.getPackPrompts(activePackCode, cat);
+                if (!packPool.isEmpty()) {
+                    source = packPool;
+                }
+            }
+            List<String> copy = new ArrayList<>(source);
             Collections.shuffle(copy, new Random(random.nextLong()));
             deck.addAll(copy);
         }
         return new PickedPrompt(deck.pollFirst(), false);
     }
 
-    private static String normalizeCategory(String raw) {
+    public static String normalizeCategory(String raw) {
         if (raw == null) {
             return CAT_SHADY_VOTE;
         }
