@@ -4,6 +4,9 @@ import com.tipsy.engine.common.ErrorCode;
 import com.tipsy.engine.common.TipsyException;
 import com.tipsy.engine.room.RoomQuestionDeck;
 import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -24,6 +27,8 @@ import java.util.Map;
  */
 @Service
 public class PromptLibraryService {
+
+    private static final Logger log = LoggerFactory.getLogger(PromptLibraryService.class);
 
     public static final String PACK_CLASSIC = "CLASSIC";
     public static final String PACK_ICEBREAKER = "ICEBREAKER";
@@ -59,6 +64,12 @@ public class PromptLibraryService {
                     created_at TIMESTAMP NOT NULL
                 )
                 """);
+        try {
+            jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_custom_prompts_cat_text ON custom_prompts(category, text)");
+        } catch (Exception ex) {
+            // 存量数据已有重复题时唯一索引建不起来：先提示清理，代码层查重兜底仍然生效
+            log.warn("custom_prompts 存在重复数据，唯一索引未创建，请清理后再重启：{}", ex.getMessage());
+        }
     }
 
     public List<PromptPackMeta> listPacks() {
@@ -128,16 +139,21 @@ public class PromptLibraryService {
 
         Instant now = clock.instant();
         KeyHolder keyHolder = new GeneratedKeyHolder();
-        jdbc.update(conn -> {
-            PreparedStatement ps = conn.prepareStatement(
-                    "INSERT INTO custom_prompts (category, text, created_at) VALUES (?, ?, ?)",
-                    Statement.RETURN_GENERATED_KEYS
-            );
-            ps.setString(1, cat);
-            ps.setString(2, clean);
-            ps.setTimestamp(3, Timestamp.from(now));
-            return ps;
-        }, keyHolder);
+        try {
+            jdbc.update(conn -> {
+                PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO custom_prompts (category, text, created_at) VALUES (?, ?, ?)",
+                        Statement.RETURN_GENERATED_KEYS
+                );
+                ps.setString(1, cat);
+                ps.setString(2, clean);
+                ps.setTimestamp(3, Timestamp.from(now));
+                return ps;
+            }, keyHolder);
+        } catch (DuplicateKeyException ex) {
+            // 唯一索引兜底：并发提交同一条题时由数据库约束防重
+            throw new TipsyException(ErrorCode.INVALID_GAME_ACTION, "永久题库里已经有这道题了");
+        }
 
         long id = keyHolder.getKey() != null ? keyHolder.getKey().longValue() : 0L;
         return new CustomPromptDto(id, cat, clean, now.toEpochMilli());

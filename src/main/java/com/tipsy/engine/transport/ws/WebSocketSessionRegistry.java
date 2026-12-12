@@ -37,6 +37,10 @@ public class WebSocketSessionRegistry implements RoomOutboundPort {
         sessions.put(rawSession.getId(), new ConcurrentWebSocketSessionDecorator(
                 rawSession, SEND_TIME_LIMIT_MS, BUFFER_SIZE_LIMIT_BYTES
         ));
+        // 发送队列与会话同生命周期：在 register 时创建，杜绝 sendToSession 里 computeIfAbsent
+        // 与 unregister/shutdownNow 之间的竞态（原先并发下会泄漏单线程执行器）
+        senders.computeIfAbsent(rawSession.getId(), id ->
+                Executors.newSingleThreadExecutor(Thread.ofVirtual().name("ws-send-" + id, 0).factory()));
     }
 
     public String unregister(String sessionId) {
@@ -76,8 +80,10 @@ public class WebSocketSessionRegistry implements RoomOutboundPort {
             log.warn("Failed to serialize envelope for session={}: {}", sessionId, ex.getMessage());
             return;
         }
-        ExecutorService sender = senders.computeIfAbsent(sessionId, id ->
-                Executors.newSingleThreadExecutor(Thread.ofVirtual().name("ws-send-" + id, 0).factory()));
+        ExecutorService sender = senders.get(sessionId);
+        if (sender == null) {
+            return;
+        }
         try {
             sender.execute(() -> {
                 try {
@@ -91,7 +97,27 @@ public class WebSocketSessionRegistry implements RoomOutboundPort {
                 }
             });
         } catch (Exception rejected) {
-            // sender \u5df2\u5173\u95ed\uff08\u8fde\u63a5\u521a\u65ad\u5f00\uff09\uff0c\u5ffd\u7565\u5373\u53ef
+            // sender 已关闭（连接刚断开），忽略即可
+        }
+    }
+
+    /** 等队列里的消息（如踢人提示）发完后再关闭连接，而不是 shutdownNow 直接掐断。 */
+    @Override
+    public void closeSessionGracefully(String sessionId, int code, String reason) {
+        WebSocketSession ws = sessions.get(sessionId);
+        ExecutorService sender = senders.get(sessionId);
+        if (ws == null || sender == null) {
+            return;
+        }
+        try {
+            sender.execute(() -> {
+                try {
+                    ws.close(new CloseStatus(code, reason));
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception rejected) {
+            // sender 已关闭（连接刚断开），忽略即可
         }
     }
 

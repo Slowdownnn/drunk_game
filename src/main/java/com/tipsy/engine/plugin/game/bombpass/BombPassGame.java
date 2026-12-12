@@ -329,8 +329,9 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
 
     private static Instant nextWakeup(State state, long nowMs) {
         long total = Math.max(1L, state.explodeAtMs() - state.startedAtMs());
-        long t2 = state.startedAtMs() + (long) (total * 0.45);
-        long t3 = state.startedAtMs() + (long) (total * 0.75);
+        // 向上取整：若向下截断，唤醒时会落在阈值比例之前（差 1ms），导致既不切档又直接跳过下一档
+        long t2 = state.startedAtMs() + (long) Math.ceil(total * 0.45);
+        long t3 = state.startedAtMs() + (long) Math.ceil(total * 0.75);
         long next = state.explodeAtMs();
         if (nowMs < t2) {
             next = Math.min(next, t2);

@@ -120,6 +120,8 @@ public class RoomController {
     ) {
         RoomActor room = roomManager.getRequiredRoom(roomCode);
         if (sinceSeq > 0 && room.currentSnapshotSeq() <= sinceSeq) {
+            // 204 快速路径也要刷新 HTTP 在线心跳，否则手机回落轮询后会周期性被误判离线
+            room.touchHttpPresence(playerToken, ClientRole.fromString(role));
             return ResponseEntity.noContent().build();
         }
         S2CEnvelope snapshot = joinFuture(room.fetchSnapshotForHttp(playerToken, ClientRole.fromString(role)));

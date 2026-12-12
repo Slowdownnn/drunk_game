@@ -29,4 +29,15 @@ public record PenaltyPlan(
         nextChain.add(note);
         return new PenaltyPlan(planId, originEvents, entries, nextChain, interceptable);
     }
+
+    /** 剔除指定玩家的罚酒条目（例如改命窗口期被踢出房间时）；没有该玩家条目则原样返回。 */
+    public PenaltyPlan withoutPlayer(String playerId) {
+        List<PenaltyEntry> filtered = entries.stream()
+                .filter(e -> !e.playerId().equals(playerId))
+                .toList();
+        if (filtered.size() == entries.size()) {
+            return this;
+        }
+        return new PenaltyPlan(planId, originEvents, filtered, causalChain, interceptable);
+    }
 }

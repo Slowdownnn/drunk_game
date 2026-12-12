@@ -1,5 +1,6 @@
 package com.tipsy.engine.spi;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public record PlayerAction(
@@ -8,7 +9,20 @@ public record PlayerAction(
         Map<String, Object> data
 ) {
     public PlayerAction {
-        data = data == null ? Map.of() : Map.copyOf(data);
+        data = copyWithoutNulls(data);
+    }
+
+    private static Map<String, Object> copyWithoutNulls(Map<String, Object> raw) {
+        if (raw == null) {
+            return Map.of();
+        }
+        Map<String, Object> clean = new LinkedHashMap<>();
+        raw.forEach((k, v) -> {
+            if (v != null) {
+                clean.put(k, v);
+            }
+        });
+        return Map.copyOf(clean);
     }
 
     public String getString(String key) {

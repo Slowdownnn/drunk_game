@@ -188,6 +188,16 @@ class Phase3PlayabilityIntegrationTest {
             String shareInstId = pwSnap.myItems().getFirst().instanceId();
             room.submit(new RoomCommand.UseItemCommand("s1", "u2", pwEnv.phaseVersion(), shareInstId, null, false)).join();
 
+            // 修复缺陷 10 后：均贫富让全桌成为受罚者，若有人持奖励发卡所得的改命卡，窗口会保持开启；
+            // 推进时钟 7 秒让窗口超时自动落锤，再断言最终结算
+            var afterShare = outbound.findLastPayload("s1", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
+            if ("PENALTY_WINDOW".equals(afterShare.roomStatus())) {
+                clock.advance(java.time.Duration.ofSeconds(7));
+                room.enqueueTick();
+                // SyncCommand 仅为等待 mailbox 串行处理完上面的 Tick，不产生快照副作用
+                room.submit(new RoomCommand.SyncCommand("s1", "sync-after-window")).join();
+            }
+
             var summary = outbound.findLastPayload("s1", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
             assertThat(summary.roomStatus()).isEqualTo("SUMMARY");
             assertThat(summary.lastPenaltyPlan().entries())

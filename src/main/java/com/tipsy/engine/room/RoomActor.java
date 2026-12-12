@@ -45,6 +45,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.random.RandomGenerator;
 import java.util.stream.Collectors;
@@ -205,46 +206,79 @@ public class RoomActor {
             return CompletableFuture.failedFuture(new TipsyException(ErrorCode.ROOM_NOT_FOUND));
         }
         CompletableFuture<S2CEnvelope> future = new CompletableFuture<>();
-        mailbox.execute(() -> {
-            try {
-                if (status == RoomStatus.CLOSED) {
-                    throw new TipsyException(ErrorCode.ROOM_NOT_FOUND);
-                }
-                Instant now = clock.instant();
-                touchActivity(now);
-
-                RoomPlayer httpPlayer = null;
-                if (role != ClientRole.DISPLAY) {
-                    if (playerToken == null || playerToken.isBlank()) {
-                        throw new TipsyException(ErrorCode.INVALID_TOKEN);
+        try {
+            mailbox.execute(() -> {
+                try {
+                    if (status == RoomStatus.CLOSED) {
+                        throw new TipsyException(ErrorCode.ROOM_NOT_FOUND);
                     }
-                    httpPlayer = playersByToken.get(playerToken);
-                    if (httpPlayer == null) {
-                        throw new TipsyException(ErrorCode.INVALID_TOKEN);
+                    Instant now = clock.instant();
+                    touchActivity(now);
+
+                    RoomPlayer httpPlayer = null;
+                    if (role != ClientRole.DISPLAY) {
+                        if (playerToken == null || playerToken.isBlank()) {
+                            throw new TipsyException(ErrorCode.INVALID_TOKEN);
+                        }
+                        httpPlayer = playersByToken.get(playerToken);
+                        if (httpPlayer == null) {
+                            throw new TipsyException(ErrorCode.INVALID_TOKEN);
+                        }
+                        markHttpPresence(httpPlayer, now);
                     }
-                    markHttpPresence(httpPlayer, now);
-                }
 
-                SharedSnapshotContext shared = buildSharedSnapshotContext();
-                long snapSeq = Math.max(1L, lastBroadcastSnapshotSeq);
+                    SharedSnapshotContext shared = buildSharedSnapshotContext();
+                    long snapSeq = Math.max(1L, lastBroadcastSnapshotSeq);
 
-                if (role == ClientRole.DISPLAY) {
+                    if (role == ClientRole.DISPLAY) {
+                        future.complete(new S2CEnvelope(
+                                "STATE_SNAPSHOT", null, snapSeq, phaseVersion, now.toEpochMilli(),
+                                buildDisplaySnapshotPayload(shared)
+                        ));
+                        return;
+                    }
+
                     future.complete(new S2CEnvelope(
                             "STATE_SNAPSHOT", null, snapSeq, phaseVersion, now.toEpochMilli(),
-                            buildDisplaySnapshotPayload(shared)
+                            buildPlayerSnapshotPayload(httpPlayer, shared)
                     ));
-                    return;
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
                 }
-
-                future.complete(new S2CEnvelope(
-                        "STATE_SNAPSHOT", null, snapSeq, phaseVersion, now.toEpochMilli(),
-                        buildPlayerSnapshotPayload(httpPlayer, shared)
-                ));
-            } catch (Throwable t) {
-                future.completeExceptionally(t);
-            }
-        });
+            });
+        } catch (RejectedExecutionException ex) {
+            // 房间正在关闭（mailbox 已 shutdown），对调用方表现为房间不存在
+            future.completeExceptionally(new TipsyException(ErrorCode.ROOM_NOT_FOUND));
+        }
         return future;
+    }
+
+    /**
+     * HTTP 轮询的轻量在线心跳：/sync 走 204 快速路径时不会构建快照，
+     * 但仍需刷新 httpPresenceUntil，否则手机回落 HTTP 轮询后会周期性被误判离线。
+     */
+    public void touchHttpPresence(String playerToken, ClientRole role) {
+        if (volatileStatus == RoomStatus.CLOSED
+                || role == ClientRole.DISPLAY
+                || playerToken == null || playerToken.isBlank()) {
+            return;
+        }
+        try {
+            mailbox.execute(() -> {
+                try {
+                    if (status == RoomStatus.CLOSED) {
+                        return;
+                    }
+                    RoomPlayer player = playersByToken.get(playerToken);
+                    if (player != null) {
+                        markHttpPresence(player, clock.instant());
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+            // 房间正在关闭
+        }
     }
 
     /** HTTP 活跃即在线：缓解 WebSocket 在弱网/手机省电下被断开后“页面还在却显示离线”。 */
@@ -260,7 +294,8 @@ public class RoomActor {
             return CompletableFuture.failedFuture(new TipsyException(ErrorCode.ROOM_NOT_FOUND));
         }
         CompletableFuture<S2CEnvelope> future = new CompletableFuture<>();
-        mailbox.execute(() -> {
+        try {
+            mailbox.execute(() -> {
             try {
                 if (status == RoomStatus.CLOSED) {
                     throw new TipsyException(ErrorCode.ROOM_NOT_FOUND);
@@ -329,10 +364,14 @@ public class RoomActor {
                         "STATE_SNAPSHOT", env.reqId(), Math.max(1L, lastBroadcastSnapshotSeq),
                         phaseVersion, now.toEpochMilli(), buildPlayerSnapshotPayload(player, shared)
                 ));
-            } catch (Throwable t) {
-                future.completeExceptionally(t);
-            }
-        });
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            // 房间正在关闭（mailbox 已 shutdown），对调用方表现为房间不存在
+            future.completeExceptionally(new TipsyException(ErrorCode.ROOM_NOT_FOUND));
+        }
         return future;
     }
 
@@ -349,13 +388,17 @@ public class RoomActor {
             return;
         }
         if (tickQueued.compareAndSet(false, true)) {
-            mailbox.execute(() -> {
-                try {
-                    processInternal(new RoomCommand.TickCommand());
-                } finally {
-                    tickQueued.set(false);
-                }
-            });
+            try {
+                mailbox.execute(() -> {
+                    try {
+                        processInternal(new RoomCommand.TickCommand());
+                    } finally {
+                        tickQueued.set(false);
+                    }
+                });
+            } catch (RejectedExecutionException ex) {
+                tickQueued.set(false);
+            }
         }
     }
 
@@ -365,15 +408,23 @@ public class RoomActor {
             future.complete(null);
             return future;
         }
-        mailbox.execute(() -> {
-            try {
-                processInternal(command);
+        try {
+            mailbox.execute(() -> {
+                try {
+                    processInternal(command);
+                    future.complete(null);
+                } catch (Throwable t) {
+                    log.error("Unexpected error in RoomActor mailbox", t);
+                    future.completeExceptionally(t);
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            if (command instanceof RoomCommand.CloseRoomCommand) {
                 future.complete(null);
-            } catch (Throwable t) {
-                log.error("Unexpected error in RoomActor mailbox", t);
-                future.completeExceptionally(t);
+            } else {
+                future.completeExceptionally(new TipsyException(ErrorCode.ROOM_NOT_FOUND));
             }
-        });
+        }
         return future;
     }
 
@@ -381,23 +432,38 @@ public class RoomActor {
         if (matchArchiveService == null) {
             return CompletableFuture.failedFuture(new TipsyException(ErrorCode.INTERNAL_ERROR, "战报归档服务未启用"));
         }
+        if (volatileStatus == RoomStatus.CLOSED) {
+            return CompletableFuture.failedFuture(new TipsyException(ErrorCode.ROOM_NOT_FOUND));
+        }
         CompletableFuture<MatchArchiveService.ArchiveSummaryDto> future = new CompletableFuture<>();
-        mailbox.execute(() -> {
-            try {
-                Instant now = clock.instant();
-                RoomReportTracker.ReportView report = reportTracker.toView();
-                MatchArchiveService.ArchiveSummaryDto saved = matchArchiveService.archiveReport(roomCode, report, now);
-                lastArchivedCompletedRounds = report.completedRounds();
-                future.complete(saved);
-            } catch (Throwable t) {
-                future.completeExceptionally(t);
-            }
-        });
+        try {
+            mailbox.execute(() -> {
+                try {
+                    if (status == RoomStatus.CLOSED) {
+                        throw new TipsyException(ErrorCode.ROOM_NOT_FOUND);
+                    }
+                    Instant now = clock.instant();
+                    RoomReportTracker.ReportView report = reportTracker.toView();
+                    MatchArchiveService.ArchiveSummaryDto saved = matchArchiveService.archiveReport(roomCode, report, now);
+                    lastArchivedCompletedRounds = report.completedRounds();
+                    future.complete(saved);
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            future.completeExceptionally(new TipsyException(ErrorCode.ROOM_NOT_FOUND));
+        }
         return future;
     }
 
     public void shutdown() {
-        submit(new RoomCommand.CloseRoomCommand("房间超时已自动归档关闭"));
+        // 先对外宣告 CLOSED，堵住 shutdown 与并发请求之间的 TOCTOU 窗口
+        volatileStatus = RoomStatus.CLOSED;
+        try {
+            submit(new RoomCommand.CloseRoomCommand("房间超时已自动归档关闭"));
+        } catch (Exception ignored) {
+        }
         mailbox.shutdown();
     }
 
@@ -447,6 +513,12 @@ public class RoomActor {
         touchActivity(now);
         try {
             if (cmd.role() == ClientRole.DISPLAY) {
+                // 同一连接从玩家切到公屏视角：先解绑会话上的玩家身份，避免原玩家永远在线
+                RoomPlayer previous = playersBySession.remove(cmd.sessionId());
+                if (previous != null) {
+                    previous.markDisconnected(now);
+                    updateAllDisconnectedMarker(now);
+                }
                 displaySessions.add(cmd.sessionId());
                 allDisconnectedSince = null;
                 log.info("Display screen connected: session={}", cmd.sessionId());
@@ -499,6 +571,12 @@ public class RoomActor {
         touchActivity(now);
         try {
             if (cmd.role() == ClientRole.DISPLAY) {
+                // 同一连接从玩家切到公屏视角：先解绑会话上的玩家身份，避免原玩家永远在线
+                RoomPlayer previous = playersBySession.remove(cmd.sessionId());
+                if (previous != null) {
+                    previous.markDisconnected(now);
+                    updateAllDisconnectedMarker(now);
+                }
                 displaySessions.add(cmd.sessionId());
                 allDisconnectedSince = null;
                 sendToSession(cmd.sessionId(), "JOIN_ACK", cmd.reqId(), new JoinAckPayload(
@@ -582,6 +660,26 @@ public class RoomActor {
                 }
                 case "RANDOM_GAME" -> startNextPlaylistOrRandomGame(cmd.reqId(), now);
                 case "START_PLAYLIST" -> {
+                    // 先完成全部校验再改房间状态/发卡，避免校验失败时留下已改的串烧开关和白嫖的道具卡
+                    List<PlayerRef> active = onlinePlayerRefs();
+                    if (active.size() < 2) {
+                        throw new TipsyException(ErrorCode.PLAYER_COUNT_MISMATCH, "至少 2 名在线玩家才能开启串烧模式");
+                    }
+                    GameDescriptor nextGame = playlistOrchestrator.selectNextGame(
+                            gameRegistry.listDescriptors(),
+                            active.size(),
+                            playlistIntensity,
+                            recentGameIds,
+                            lastPaceTag,
+                            random
+                    );
+                    if (active.size() < nextGame.minPlayers() || active.size() > nextGame.maxPlayers()) {
+                        throw new TipsyException(
+                                ErrorCode.PLAYER_COUNT_MISMATCH,
+                                String.format("《%s》需要 %d~%d 名在线玩家（当前 %d 人在线）",
+                                        nextGame.name(), nextGame.minPlayers(), nextGame.maxPlayers(), active.size())
+                        );
+                    }
                     this.playlistEnabled = true;
                     this.playlistIntensity = parseIntensity(params.get("intensity"), IntensityLevel.WILD);
                     if (params.containsKey("modifiersEnabled")) {
@@ -600,7 +698,7 @@ public class RoomActor {
                         assignSideQuestsToOnlinePlayers(false, now);
                     }
                     broadcastToast("串烧模式已开启，每位玩家已获发初始手牌", "INFO", now);
-                    startNextPlaylistOrRandomGame(cmd.reqId(), now);
+                    startSpecificGame(nextGame.id(), Map.of(), cmd.reqId(), now);
                 }
                 case "NEXT_PLAYLIST_GAME" -> startNextPlaylistOrRandomGame(cmd.reqId(), now);
                 case "SET_ROGUELIKE_CONFIG" -> {
@@ -772,9 +870,6 @@ public class RoomActor {
                 if (status != RoomStatus.PENALTY_WINDOW || pendingPenaltyPlan == null) {
                     throw new TipsyException(ErrorCode.ITEM_INVALID_TIMING, "该道具只能在即将受罚的改命窗口打出");
                 }
-                if (!pendingPenaltyPlan.interceptable()) {
-                    throw new TipsyException(ErrorCode.ITEM_INVALID_TIMING, "当前罚酒已被锁定，无法继续使用道具");
-                }
 
                 PenaltyPlan nextPlan = card.applyOnPenalty(
                         pendingPenaltyPlan,
@@ -789,14 +884,22 @@ public class RoomActor {
                 log.info("Player {} used response item {}", caller.playerId(), card.id());
                 broadcastToast(caller.nickname() + " 打出【" + card.name() + "】！", "INFO", now);
 
-                // 重新计算是否还有其他尚未响应且仍需喝酒的持卡人
                 pendingPenaltyPlan = nextPlan;
+                // 移除已离线 / 不再受罚 / 没有响应卡的旧响应者
                 pendingWindowResponders.removeIf(pid -> {
                     RoomPlayer rp = playersById.get(pid);
                     return rp == null || !rp.isConnected() || !rp.hasPenaltyWindowCard() || !nextPlan.hasPenalizedPlayer(pid);
                 });
+                // 道具可能制造新的受罚者（拉垫背、反射盾转移），把其中仍持响应卡的补进名单
+                for (PenaltyEntry entry : nextPlan.entries()) {
+                    RoomPlayer rp = playersById.get(entry.playerId());
+                    if (rp != null && rp.isConnected() && rp.hasPenaltyWindowCard() && nextPlan.hasPenalizedPlayer(entry.playerId())) {
+                        pendingWindowResponders.add(entry.playerId());
+                    }
+                }
 
-                if (!nextPlan.interceptable() || pendingWindowResponders.isEmpty()) {
+                // 窗口只在没有任何可响应者时才落锤；一张卡改写计划不应当剥夺其他受罚者的响应权
+                if (pendingWindowResponders.isEmpty()) {
                     commitFinalizedPenalty(nextPlan, pendingSummaryTitle, cmd.reqId(), now);
                 } else {
                     broadcastSnapshots(cmd.reqId(), now);
@@ -928,6 +1031,11 @@ public class RoomActor {
                     if (suspect.hasOngoingQuest()) {
                         RoomPlayer.PlayerQuestState q = suspect.activeQuest();
                         suspect.setActiveQuest(q.withStatus("BUSTED"));
+                        // 若被举报者正在等待全桌核验，立即解散核验，防止超时 0 票平票反判成功
+                        if (activeQuestVerification != null && activeQuestVerification.claimantId().equals(suspectId)) {
+                            activeQuestVerification = null;
+                            hasActiveQuestVerification = false;
+                        }
                         grantRandomCardWithToast(caller, false, now);
                         reportTracker.recordAccuseHit(caller.playerId());
 
@@ -1013,6 +1121,13 @@ public class RoomActor {
         long approveCount = v.votes().values().stream().filter(Boolean::booleanValue).count();
         long rejectCount = v.votes().values().stream().filter(b -> !b).count();
         RoomPlayer claimant = playersById.get(v.claimantId());
+
+        // 宣告者的暗线已被拍案举报等方式终止（BUSTED）或宣告者已离场：核验自动解散，不再判奖惩
+        boolean questAlreadyResolved = claimant == null || !claimant.hasOngoingQuest();
+        if (questAlreadyResolved) {
+            broadcastSnapshots(null, now);
+            return;
+        }
 
         if (approveCount >= rejectCount) {
             if (claimant != null && claimant.activeQuest() != null) {
@@ -1287,10 +1402,23 @@ public class RoomActor {
         if (target.sessionId() != null) {
             playersBySession.remove(target.sessionId());
             sendError(target.sessionId(), null, ErrorCode.INVALID_TOKEN, "你已被房主移出房间", now);
-            outboundPort.onSessionReplaced(target.sessionId());
+            // 等踢人提示发出后再断开连接，而不是立即掐断导致提示丢失
+            outboundPort.closeSessionGracefully(target.sessionId(), 4003, "KICKED");
         }
 
         broadcastToast(target.nickname() + " 已被移出房间", "INFO", now);
+
+        // 改命窗口期踢人：从响应者名单中移除，并把其罚酒条目剔除，无人可响应时立即落锤
+        if (status == RoomStatus.PENALTY_WINDOW && pendingPenaltyPlan != null) {
+            pendingWindowResponders.remove(targetPlayerId);
+            pendingPenaltyPlan = pendingPenaltyPlan.withoutPlayer(targetPlayerId);
+            if (pendingWindowResponders.isEmpty()) {
+                commitFinalizedPenalty(pendingPenaltyPlan, pendingSummaryTitle, reqId, now);
+                return;
+            }
+            broadcastSnapshots(reqId, now);
+            return;
+        }
 
         if (status == RoomStatus.IN_GAME && currentGame != null) {
             try {
@@ -1571,6 +1699,9 @@ public class RoomActor {
             return;
         }
         long syncSeq = ++seq;
+        // SYNC 快照也是对外下发过的 seq，必须同步推进 lastBroadcastSnapshotSeq，
+        // 否则后续 HTTP /sync 会下发更小的 seq，被前端 `env.seq < lastSnapshotSeq` 过滤丢弃
+        this.lastBroadcastSnapshotSeq = Math.max(this.lastBroadcastSnapshotSeq, syncSeq);
         SharedSnapshotContext shared = buildSharedSnapshotContext();
         StateSnapshotPayload payload = player != null
                 ? buildPlayerSnapshotPayload(player, shared)

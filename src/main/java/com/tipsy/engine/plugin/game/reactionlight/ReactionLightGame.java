@@ -115,8 +115,11 @@ public class ReactionLightGame implements MiniGame<ReactionLightGame.State> {
         // 合法绿灯点击
         long serverDelta = Math.max(50L, nowMs - state.greenAtMs());
         long clientReported = action.getLong("reactionMs", -1L);
+        // 客户端上报值不得显著小于服务端实测间隔（留 600ms 网络/render 余量），
+        // 否则等很久后才点击却上报极小值的伪造数据包可以必胜
+        long minAllowed = Math.max(50L, serverDelta - 600L);
         long finalReactionMs = clientReported > 0
-                ? Math.clamp(clientReported, 50L, serverDelta + 250L)
+                ? Math.clamp(clientReported, minAllowed, serverDelta + 250L)
                 : serverDelta;
 
         Map<String, Long> nextReactions = new LinkedHashMap<>(state.reactions());

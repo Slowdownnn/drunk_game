@@ -61,6 +61,11 @@ public class TipsyWebSocketHandler extends TextWebSocketHandler {
             sendDirectError(sessionId, null, ErrorCode.BAD_PROTOCOL, "JSON 格式解析失败");
             return;
         }
+        if (env == null) {
+            // 字面量 "null" 会反序列化为 null 引用，直接回错误包而不是抛 NPE 触发 1011 断连
+            sendDirectError(sessionId, null, ErrorCode.BAD_PROTOCOL, "JSON 格式解析失败");
+            return;
+        }
 
         if (env.type() == null || env.type().isBlank()) {
             sendDirectError(sessionId, env.reqId(), ErrorCode.BAD_PROTOCOL, "缺少消息类型 type");
@@ -97,6 +102,7 @@ public class TipsyWebSocketHandler extends TextWebSocketHandler {
                     String roomCode = env.payloadString("roomCode");
                     String nickname = env.payloadString("nickname");
                     ClientRole role = ClientRole.fromString(env.payloadString("role"));
+                    leavePreviousRoom(sessionId, roomCode);
                     RoomActor room = roomManager.getRequiredRoom(roomCode);
                     sessionRegistry.bindRoom(sessionId, room.roomCode());
                     room.submit(new RoomCommand.JoinCommand(sessionId, env.reqId(), nickname, role));
@@ -105,6 +111,7 @@ public class TipsyWebSocketHandler extends TextWebSocketHandler {
                     String roomCode = env.payloadString("roomCode");
                     String playerToken = env.payloadString("playerToken");
                     ClientRole role = ClientRole.fromString(env.payloadString("role"));
+                    leavePreviousRoom(sessionId, roomCode);
                     RoomActor room = roomManager.getRequiredRoom(roomCode);
                     sessionRegistry.bindRoom(sessionId, room.roomCode());
                     room.submit(new RoomCommand.ReconnectCommand(sessionId, env.reqId(), playerToken, role));
@@ -193,6 +200,16 @@ public class TipsyWebSocketHandler extends TextWebSocketHandler {
             throw new TipsyException(ErrorCode.INVALID_TOKEN, "请先发送 JOIN 或 RECONNECT 加入房间");
         }
         return roomManager.getRequiredRoom(boundCode);
+    }
+
+    /** 同一连接切换房间前，先向旧房间投递断连指令，避免旧房间留下永远在线的幽灵玩家。 */
+    private void leavePreviousRoom(String sessionId, String newRoomCode) {
+        String oldCode = sessionRegistry.getBoundRoom(sessionId);
+        if (oldCode == null || oldCode.equals(newRoomCode == null ? "" : newRoomCode.trim())) {
+            return;
+        }
+        roomManager.findRoom(oldCode)
+                .ifPresent(oldRoom -> oldRoom.submit(new RoomCommand.DisconnectCommand(sessionId)));
     }
 
     private void sendDirectError(String sessionId, String reqId, ErrorCode code, String msg) {

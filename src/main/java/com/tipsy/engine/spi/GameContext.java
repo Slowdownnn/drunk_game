@@ -1,5 +1,6 @@
 package com.tipsy.engine.spi;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.random.RandomGenerator;
@@ -16,7 +17,20 @@ public record GameContext(
     }
 
     public GameContext {
-        options = options == null ? Map.of() : Map.copyOf(options);
+        options = copyWithoutNulls(options);
+    }
+
+    private static Map<String, Object> copyWithoutNulls(Map<String, Object> raw) {
+        if (raw == null) {
+            return Map.of();
+        }
+        Map<String, Object> clean = new LinkedHashMap<>();
+        raw.forEach((k, v) -> {
+            if (v != null) {
+                clean.put(k, v);
+            }
+        });
+        return Map.copyOf(clean);
     }
 
     public String optionString(String key, String defaultVal) {

@@ -1647,11 +1647,16 @@
     if (v.signal === 'FINISHED') {
       App.stageDomSig = 'react-end-' + snap.roundNumber;
       const rows = v.rankings || [];
+      // 与服务端结算对齐：只有"没有任何超时玩家且至少 2 人正常完赛"时，最慢的 OK 玩家才受罚；
+      // 有 TIMEOUT 玩家时罚的是超时者本人，正常完赛的玩家不该被误标红
+      const okRows = rows.filter((x) => x.status === 'OK');
+      const worstOkMs = okRows.length ? Math.max(...okRows.map((x) => x.reactionMs || 0)) : null;
+      const hasTimeout = rows.some((x) => x.status === 'TIMEOUT');
       canvas.innerHTML = `
         <div class="ios-inset-list">
-          ${rows.map((r, idx) => {
+          ${rows.map((r) => {
             const isBad = r.status === 'FALSE_START' || r.status === 'TIMEOUT'
-              || (idx === rows.filter((x) => x.status === 'OK').length - 1 && rows.filter((x) => x.status === 'OK').length >= 2);
+              || (!hasTimeout && okRows.length >= 2 && r.status === 'OK' && r.reactionMs === worstOkMs);
             const label = r.status === 'FALSE_START'
               ? '抢跑受罚'
               : (r.status === 'TIMEOUT' ? '超时未按' : `${r.reactionMs} ms`);
@@ -1742,10 +1747,16 @@
       cancelAnimationFrame(App.blindAnimFrame);
       App.stageDomSig = 'blind-finished-' + snap.roundNumber;
       const rows = v.rankings || [];
+      // 按偏差值标红所有垫底者（服务端罚的就是 diff==worst 的全部人），全员并列时不误伤任何人
+      const diffs = rows.map((r) => r.diffMs || 0);
+      const worstDiff = diffs.length ? Math.max(...diffs) : 0;
+      const bestDiff = diffs.length ? Math.min(...diffs) : 0;
+      const allTimedOut = rows.length > 0 && rows.every((r) => r.timedOut);
       canvas.innerHTML = `
         <div class="ios-inset-list">
           ${rows.map((r, idx) => {
-            const isWorst = idx === rows.length - 1 && rows.length > 1;
+            const isWorst = rows.length > 1
+              && (allTimedOut || (r.diffMs === worstDiff && worstDiff !== bestDiff));
             const val = r.timedOut
               ? '超时未松手'
               : `${(r.elapsedMs / 1000).toFixed(2)}s（差 ${(r.diffMs / 1000).toFixed(2)}s）`;
@@ -1880,6 +1891,12 @@
   function renderGreedyCup(canvas, snap) {
     const v = snap.gameView;
     if (!v) return;
+
+    // 自己正按住倒酒时，本地 rAF 动画接管渲染：必须先判断再取消，
+    // 否则 START_POUR 的回包快照会在这里杀掉刚启动的倒酒动画，画面卡死
+    if (v.isMyTurn && App.cupHoldStartPerf !== null && document.getElementById('btn-hold-pour')) {
+      return;
+    }
     cancelAnimationFrame(App.cupAnimFrame);
 
     const isOverflowed = v.phase === 'OVERFLOWED';
@@ -1908,10 +1925,6 @@
           `).join('')}
         </div>
       `;
-      return;
-    }
-
-    if (v.isMyTurn && App.cupHoldStartPerf !== null && document.getElementById('btn-hold-pour')) {
       return;
     }
 
@@ -2168,7 +2181,9 @@
       return;
     }
 
-    const sig = `vote-play-${snap.roundNumber}-${v.myVotedTargetId || 'none'}`;
+    // 签名必须包含候选人列表：有人中途离场时服务端会收紧 candidates，
+    // 不进签名的话 DOM 不重建，已离场玩家会残留在可投票列表里
+    const sig = `vote-play-${snap.roundNumber}-${v.myVotedTargetId || 'none'}-${(v.candidates || []).map((c) => c.playerId).join('.')}`;
     if (App.stageDomSig === sig && document.getElementById('vote-progress-text')) {
       document.getElementById('vote-progress-text').textContent = `已投 ${votedCount}/${totalCount}`;
       bindCountdown('vote-cd', v.deadlineMs);

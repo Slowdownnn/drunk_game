@@ -147,8 +147,11 @@ public class RoomReportTracker {
 
         // 2. 滴酒不沾老狐狸（需场上最高饮酒量 >= 1.5 杯才触发，避免开局第一轮全员 0 杯误颁）
         double maxUnits = playerStats.values().stream().mapToDouble(s -> s.totalUnits).max().orElse(0.0);
-        if (maxUnits >= 1.5 && playerStats.size() >= 2) {
+        double minUnits = playerStats.values().stream().mapToDouble(s -> s.totalUnits).min().orElse(0.0);
+        if (maxUnits >= 1.5 && playerStats.size() >= 2 && minUnits < maxUnits) {
+            // 排除已拿到最高饮酒量的玩家：全员并列最高时同一人不应同时包揽两个互斥称号
             playerStats.values().stream()
+                    .filter(s -> s.totalUnits < maxUnits)
                     .min(Comparator.comparingDouble((MutableStats s) -> s.totalUnits).thenComparingInt(s -> s.penaltyCount))
                     .ifPresent(s -> awards.add(new AwardTitle(
                             "sober_fox",

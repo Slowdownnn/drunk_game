@@ -197,10 +197,16 @@ public class Blind777Game implements MiniGame<Blind777Game.State> {
         double penaltyCups = godlikeHit ? 1.5 : 1.0;
         String bestPlayerId = rankings.isEmpty() ? null : rankings.getFirst().playerId();
 
+        // 全员提交且偏差完全并列（含全员神准命中 7.77s）：并列本身是最高光时刻，不应任何人受罚
+        boolean allTimedOut = !rankings.isEmpty() && rankings.stream().allMatch(RankEntry::timedOut);
+        boolean allTiedBySubmission = !allTimedOut && !rankings.isEmpty()
+                && rankings.stream().noneMatch(RankEntry::timedOut)
+                && rankings.getFirst().diffMs() == worstDiff;
+
         List<DrinkPenaltyEvent> penalties = new ArrayList<>();
         List<String> loserNames = new ArrayList<>();
 
-        if (worstDiff > 0 || rankings.size() > 1) {
+        if (!allTiedBySubmission && (worstDiff > 0 || rankings.size() > 1)) {
             for (RankEntry r : rankings) {
                 if (r.diffMs() == worstDiff) {
                     loserNames.add(r.nickname());
@@ -216,10 +222,16 @@ public class Blind777Game implements MiniGame<Blind777Game.State> {
         }
 
         RankEntry winner = rankings.getFirst();
-        String winnerNote = winner.timedOut()
-                ? "全员睡着超时！"
-                : String.format("最准：%s（%.2fs）", winner.nickname(), winner.elapsedMs() / 1000.0);
-        String summary = String.format("%s｜最离谱：%s 罚酒！", winnerNote, String.join("、", loserNames));
+        String summary;
+        if (allTiedBySubmission) {
+            summary = String.format("全员并列（%.2fs）· 无人受罚，这杯免了！",
+                    rankings.getFirst().elapsedMs() / 1000.0);
+        } else {
+            String winnerNote = winner.timedOut()
+                    ? "全员睡着超时！"
+                    : String.format("最准：%s（%.2fs）", winner.nickname(), winner.elapsedMs() / 1000.0);
+            summary = String.format("%s｜最离谱：%s 罚酒！", winnerNote, String.join("、", loserNames));
+        }
 
         State finishedState = new State(
                 Phase.FINISHED,

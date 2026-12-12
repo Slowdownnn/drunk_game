@@ -101,7 +101,12 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 int added = Math.max(MIN_POUR_UNITS, state.secretThreshold() - state.currentLevel() + 1);
                 return triggerOverflow(state, state.currentTurnPlayerId(), added);
             }
-            return new GameStepResult<>(state, false, false, null, List.of(), null, computeNextWakeup(state));
+            // 回合超时对倒酒同样生效：按住不放也不能拖过回合截止，到点强制结算本次倒酒
+            if (nowMs >= state.turnDeadlineMs()) {
+                return handleFinishPour(state, new PlayerAction(
+                        state.currentTurnPlayerId(), "STOP_POUR", Map.of()), now);
+            }
+            return new GameStepResult<>(state, false, false, null, List.of(), null, computeNextWakeup(state, nowMs));
         }
 
         // 2. 回合未操作超时
@@ -180,7 +185,7 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 state.history(),
                 null
         );
-        return GameStepResult.running(updated, computeNextWakeup(updated));
+        return GameStepResult.running(updated, computeNextWakeup(updated, now.toEpochMilli()));
     }
 
     /**
@@ -242,7 +247,7 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 state.history(),
                 null
         );
-        return GameStepResult.running(updated, computeNextWakeup(updated));
+        return GameStepResult.running(updated, computeNextWakeup(updated, now.toEpochMilli()));
     }
 
     private GameStepResult<State> handleFinishPour(State state, PlayerAction action, Instant now) {
@@ -345,14 +350,18 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
         return Math.max(MIN_POUR_UNITS, raw);
     }
 
-    private static Instant computeNextWakeup(State state) {
+    /** 下一次唤醒时间：倒酒中取“预计溢出”与“回合截止”的较早者，且绝不返回已经过去的时间。 */
+    private static Instant computeNextWakeup(State state, long nowMs) {
+        long target;
         if (!state.pouring()) {
-            return Instant.ofEpochMilli(state.turnDeadlineMs());
+            target = state.turnDeadlineMs();
+        } else {
+            int remainingUnits = Math.max(1, state.secretThreshold() - state.currentLevel());
+            long msToOverflow = (long) Math.ceil((remainingUnits / POUR_RATE_PER_SEC) * 1000.0) + NETWORK_GRACE_MS;
+            long explodeAt = state.pourStartedAtMs() + msToOverflow;
+            target = Math.min(explodeAt, state.turnDeadlineMs());
         }
-        int remainingUnits = Math.max(1, state.secretThreshold() - state.currentLevel());
-        long msToOverflow = (long) Math.ceil((remainingUnits / POUR_RATE_PER_SEC) * 1000.0) + NETWORK_GRACE_MS;
-        long explodeAt = state.pourStartedAtMs() + msToOverflow;
-        return Instant.ofEpochMilli(Math.min(explodeAt, state.turnDeadlineMs()));
+        return Instant.ofEpochMilli(Math.max(target, nowMs + 50L));
     }
 
     private static String previousPourer(State state) {

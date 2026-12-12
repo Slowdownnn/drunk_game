@@ -106,12 +106,23 @@ class Phase2RoguelikeIntegrationTest {
                     .findFirst().orElseThrow().instanceId();
             room.submit(new RoomCommand.UseItemCommand("s2", "u2", pwSnapEnv.phaseVersion(), shieldInstId, "p1", false)).join();
 
-            // Immediately transitions to SUMMARY with p1 drinking 1.5 cups and p2 drinking 0!
+            // 修复缺陷 10 后：罚酒被转嫁给 p1 且 p1 持有改命卡（优胜者奖励发卡所得），窗口保持开启给 p1 响应权
+            var afterReflect = outbound.findLastPayload("s1", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
+            assertThat(afterReflect.roomStatus()).isEqualTo("PENALTY_WINDOW");
+            assertThat(afterReflect.penaltyWindow().responderPlayerIds()).containsExactly("p1");
+
+            // p1 打出免死金牌抵掉 1 杯 → 剩 0.5，p1 无卡可再响应 → 窗口落锤，最终 SUMMARY
+            String immunityInstId = afterReflect.myItems().stream()
+                    .filter(i -> ImmunityTokenCard.CARD_ID.equals(i.cardId()))
+                    .findFirst().orElseThrow().instanceId();
+            room.submit(new RoomCommand.UseItemCommand("s1", "u3",
+                    outbound.findLastEnvelope("s1", "STATE_SNAPSHOT").phaseVersion(), immunityInstId, null, false)).join();
+
             var finalSnap = outbound.findLastPayload("s1", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
             assertThat(finalSnap.roomStatus()).isEqualTo("SUMMARY");
             assertThat(finalSnap.lastPenaltyPlan().entries())
                     .extracting(PenaltyEntry::playerId, PenaltyEntry::units)
-                    .containsExactly(org.assertj.core.groups.Tuple.tuple("p1", 1.5));
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple("p1", 0.5));
         } finally {
             room.shutdown();
         }

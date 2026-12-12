@@ -165,10 +165,11 @@ public class TeamSyncGame implements MiniGame<TeamSyncGame.State> {
         long redLeft = nextTeams.values().stream().filter(t -> t == Team.RED).count();
         long blueLeft = nextTeams.values().stream().filter(t -> t == Team.BLUE).count();
 
-        if (redLeft < 1 || blueLeft < 1 || nextNicks.size() < 3) {
+        // 每队至少 2 人：单人队不存在"与队友保持一致"的挑战，继续打会恒定 100% 默契度必胜
+        if (redLeft < 2 || blueLeft < 2 || nextNicks.size() < 4) {
             State ended = new State(Phase.FINISHED, state.topic(), state.optionA(), state.optionB(),
                     state.deadlineMs(), nextNicks, nextTeams, nextChoices, null);
-            return GameStepResult.finish(ended, "有队员离场导致人数不足，本局取消", List.of());
+            return GameStepResult.finish(ended, "有队员离场导致分队失衡（每队至少 2 人），本局取消", List.of());
         }
 
         State updated = new State(

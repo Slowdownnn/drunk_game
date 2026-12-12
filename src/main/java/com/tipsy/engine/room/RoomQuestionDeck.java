@@ -91,7 +91,11 @@ public class RoomQuestionDeck implements QuestionSupplier {
         String cat = normalizeCategory(category);
         Deque<String> customQ = customQueues.get(cat);
         if (customQ != null && !customQ.isEmpty()) {
-            return new PickedPrompt(customQ.pollFirst(), true);
+            String picked = customQ.pollFirst();
+            // 现场投稿题同样计入"已抽用过"集合：persist 投稿会同时进 H2 永久题库，
+            // 不标记的话下一局会从题库立刻重复抽中同一条
+            usedPersistentPrompts.computeIfAbsent(cat, k -> new HashSet<>()).add(picked);
+            return new PickedPrompt(picked, true);
         }
 
         // 优先从 H2 持久化自定义题库中不放回抽取

@@ -147,7 +147,7 @@ class RoomActorAndPipelineIntegrationTest {
     }
 
     @Test
-    void roomActor_syncCommandDeliversLatestSnapshotWithoutAdvancingBroadcastSeq() {
+    void roomActor_syncCommandDeliversLatestSnapshotAndAdvancesBroadcastSeq() {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-11T15:50:00Z"));
         GameRegistry registry = new GameRegistry(List.of(
                 new Blind777Game(),
@@ -167,7 +167,9 @@ class RoomActorAndPipelineIntegrationTest {
             assertThat(broadcastSeqAfterStart).isGreaterThan(0);
 
             room.submit(new RoomCommand.SyncCommand("sess-2", "sync-1")).join();
-            assertThat(room.currentSnapshotSeq()).isEqualTo(broadcastSeqAfterStart);
+            // 修复缺陷 3 后：SYNC 下发的快照 seq 必须推进 lastBroadcastSnapshotSeq，
+            // 否则随后 HTTP /sync 会下发更小的 seq，被前端按乱序丢弃
+            assertThat(room.currentSnapshotSeq()).isEqualTo(broadcastSeqAfterStart + 1);
 
             S2CEnvelope syncEnv = outbound.findLastEnvelope("sess-2", "STATE_SNAPSHOT");
             assertThat(syncEnv).isNotNull();
