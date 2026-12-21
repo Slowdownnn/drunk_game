@@ -1,6 +1,6 @@
 # Tipsy Engine（微醺引擎）开发规范说明
 
-> 版本：`v1.2.0`（同步引擎代码 `v0.4.3`）  
+> 版本：`v1.3.0`（同步引擎代码 `v0.5.0`）  
 > 适用范围：`tipsy-engine` 服务端核心引擎、小游戏插件、天灾/道具扩展、H5 前端通信协议及测试验收  
 > 核心目标：打造一个**低门槛、高节目效果、插件化易扩展、酒桌弱网场景下高可用**的聚会游戏后端引擎。
 
@@ -166,16 +166,20 @@ public interface MiniGame<S> {
         return GameStepResult.unchanged(state);
     }
 
-    /** 房主局内控场能力声明：是否支持【跳过当前人】与【换一题】，以及指定玩家是否属于本局参战名单（用于中途入座围观态）。 */
+    /** 房主局内控场能力声明：是否支持【跳过当前人】、【换一题】、【提前推进阶段】，以及指定玩家是否属于本局参战名单（用于中途入座围观态）。 */
     default boolean supportsSkipTurn() { return false; }
     default boolean supportsRerollPrompt() { return false; }
+    default boolean supportsAdvancePhase(S state) { return false; }
     default boolean isParticipant(S state, String playerId) { return true; }
 
-    /** 房主局内快捷控场：跳过当前回合/传出炸弹，或换一道新题并重置作答计时。 */
+    /** 房主局内快捷控场：跳过当前回合/传出炸弹、换新题重置计时，或提前推进至下一阶段。 */
     default GameStepResult<S> onHostSkipTurn(S state, GameContext ctx, Instant now) {
         return GameStepResult.unchanged(state);
     }
     default GameStepResult<S> onHostRerollPrompt(S state, GameContext ctx, Instant now) {
+        return GameStepResult.unchanged(state);
+    }
+    default GameStepResult<S> onHostAdvancePhase(S state, GameContext ctx, Instant now) {
         return GameStepResult.unchanged(state);
     }
 
@@ -353,7 +357,7 @@ public interface SideQuest {
 | `RECONNECT` | C2S | 断线或切回前台重连，携带 `roomCode`、`playerToken`。 |
 | `AWAY` | C2S | 手机切后台/锁屏前主动发送，声明进入 `AWAY` 暂离态并优雅断开长连接（WS 未就绪时回退至 `POST /api/rooms/{roomCode}/away` keepalive 上报）。 |
 | `PING` / `PONG` | 双向 | 每 10 秒客户端发 `PING`（带 `clientTime`），服务端回 `PONG`（带 `serverTime`），用于保活与时钟偏差估算。 |
-| `ROOM_COMMAND` | C2S | 房主控制指令：开始串烧、切下一个游戏、踢出掉线玩家、移交房主（`TRANSFER_HOST`）、局内跳过当前人（`SKIP_CURRENT_TURN`）、局内换一题（`REROLL_PROMPT`）、结束本局、开启/关闭天灾。 |
+| `ROOM_COMMAND` | C2S | 房主控制指令：开始串烧、切下一个游戏、踢出掉线玩家、移交房主（`TRANSFER_HOST`）、局内跳过当前人（`SKIP_CURRENT_TURN`）、局内换一题（`REROLL_PROMPT`）、局内提前推进阶段（`ADVANCE_PHASE`）、结束本局、开启/关闭天灾。 |
 | `RENAME` | C2S | 玩家在大厅或局间（`LOBBY` / `SUMMARY`）修改自己的昵称，同步更新成员列表与战报账本。 |
 | `GAME_ACTION` | C2S | 局内玩家操作，透传给当前 `MiniGame.onAction`。 |
 | `USE_ITEM` | C2S | 玩家在惩罚窗口或局间使用手牌道具，携带 `itemInstanceId` 与可选 `targetPlayerId`。 |

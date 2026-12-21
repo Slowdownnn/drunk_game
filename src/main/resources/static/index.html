@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f2f2f7" />
   <title>酒局房间</title>
-  <link rel="stylesheet" href="/css/app.css?v=8" />
+  <link rel="stylesheet" href="/css/app.css?v=10" />
 </head>
 <body>
   <div id="flash-overlay" class="flash-overlay"></div>
@@ -161,7 +161,7 @@
               <div class="setting-stack-head">
                 <div>
                   <span class="setting-name">主题题包</span>
-                  <span class="setting-hint">切换盲投 / 炸弹 / 默契的出题风格</span>
+                  <span class="setting-hint">切换盲投 / 炸弹 / 默契 / 影帝的出题风格</span>
                 </div>
                 <button id="btn-open-library" class="ios-inline-action" type="button">永久题库</button>
               </div>
@@ -185,6 +185,7 @@
             <h2 id="stage-game-name" class="stage-title">游戏</h2>
           </div>
           <div id="stage-host-controls" class="stage-host-controls is-hidden">
+            <button id="btn-host-advance" class="ios-stage-pill accent is-hidden" type="button">进入指认</button>
             <button id="btn-host-skip-turn" class="ios-stage-pill is-hidden" type="button">跳过当前人</button>
             <button id="btn-host-reroll" class="ios-stage-pill is-hidden" type="button">换一题</button>
             <button id="btn-host-abort" class="ios-stage-pill danger" type="button">结束本局</button>
@@ -201,11 +202,13 @@
           </div>
         </div>
 
-        <!-- 结算或响应等待卡片 -->
-        <div id="penalty-banner" class="ios-result-banner is-hidden"></div>
+        <div id="stage-body" class="stage-body">
+          <!-- 结算或响应等待卡片 -->
+          <div id="penalty-banner" class="ios-result-banner is-hidden"></div>
 
-        <!-- 交互主卡片 -->
-        <div id="game-canvas" class="ios-stage-card"></div>
+          <!-- 交互主卡片 -->
+          <div id="game-canvas" class="ios-stage-card"></div>
+        </div>
 
         <!-- 局末操作栏 -->
         <div id="summary-host-bar" class="ios-bottom-dock is-hidden">
@@ -320,6 +323,7 @@
         <button type="button" class="ios-seg-btn active" style="flex:1;" data-cat="SHADY_VOTE">缺德盲投</button>
         <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="BOMB_PASS">定时炸弹</button>
         <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="TEAM_SYNC">红蓝默契</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="SILENT_ACTOR">无声影帝</button>
       </div>
       <textarea id="input-custom-prompt" class="ios-prompt-textarea" maxlength="60" rows="3"
                 placeholder="例如：在座谁最像会偷吃朋友外卖还不承认的人？"></textarea>
@@ -354,6 +358,7 @@
         <button type="button" class="ios-seg-btn active" style="flex:1;" data-cat="SHADY_VOTE">缺德盲投</button>
         <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="BOMB_PASS">定时炸弹</button>
         <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="TEAM_SYNC">红蓝默契</button>
+        <button type="button" class="ios-seg-btn" style="flex:1;" data-cat="SILENT_ACTOR">无声影帝</button>
       </div>
       <textarea id="input-batch-prompts" class="ios-prompt-textarea" rows="3"
                 placeholder="每行粘贴一条题目，例如：&#10;在座谁喝醉后最爱讲人生大道理？&#10;在座谁最容易被路边算命忽悠？"></textarea>
@@ -465,6 +470,6 @@
     </div>
   </div>
 
-  <script src="/js/app.js?v=8"></script>
+  <script src="/js/app.js?v=10"></script>
 </body>
 </html>

@@ -6,9 +6,12 @@ import com.tipsy.engine.plugin.game.blindtimer.Blind777Game;
 import com.tipsy.engine.plugin.game.bombpass.BombPassGame;
 import com.tipsy.engine.plugin.game.greedycup.GreedyCupGame;
 import com.tipsy.engine.plugin.game.highlow.HighLowGame;
+import com.tipsy.engine.plugin.game.numberclash.NumberClashGame;
 import com.tipsy.engine.plugin.game.reactionlight.ReactionLightGame;
 import com.tipsy.engine.plugin.game.shadyvote.ShadyVoteGame;
+import com.tipsy.engine.plugin.game.silentactor.SilentActorGame;
 import com.tipsy.engine.plugin.game.teamsync.TeamSyncGame;
+import com.tipsy.engine.plugin.item.ReflectShieldCard;
 import com.tipsy.engine.transport.dto.S2CEnvelope;
 import org.junit.jupiter.api.Test;
 
@@ -30,15 +33,22 @@ class Phase4BHostControlsAndSpectatorIntegrationTest {
                 new BombPassGame(),
                 new GreedyCupGame(),
                 new HighLowGame(),
+                new NumberClashGame(),
                 new ReactionLightGame(),
                 new ShadyVoteGame(),
+                new SilentActorGame(),
                 new TeamSyncGame()
         ));
+        RoguelikeRegistry roguelikeRegistry = new RoguelikeRegistry(
+                List.of(new ReflectShieldCard()),
+                List.of(),
+                List.of()
+        );
         return new RoomActor(
                 "4848",
                 clock,
                 gameRegistry,
-                RoguelikeRegistry.empty(),
+                roguelikeRegistry,
                 new PlaylistOrchestrator(),
                 new PenaltyPipeline(),
                 outbound,
@@ -220,15 +230,25 @@ class Phase4BHostControlsAndSpectatorIntegrationTest {
             assertThat(p3Snap.selfSpectating()).isTrue();
             assertThat(p3Snap.roomStatus()).isEqualTo("IN_GAME");
 
-            // 完成本局后，房主直接开下一局：p3 自动纳入参战名单，selfSpectating=false
+            // 完成本局后：中途围观者 p3 绝不能白嫖优胜者道具卡；房主直接开下一局时 p3 自动纳入参战名单
             room.submit(new RoomCommand.GameActionCommand("s1", "b1", phase1, "SUBMIT_TIME", Map.of("elapsedMs", 7770L))).join();
             room.submit(new RoomCommand.GameActionCommand("s2", "b2", phase1, "SUBMIT_TIME", Map.of("elapsedMs", 9500L))).join();
 
-            room.submit(new RoomCommand.HostCommand("s1", "st-2", "START_GAME", Map.of("gameId", "blind_777"))).join();
+            var p3AfterR1 = outbound.findLastPayload("s3", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
+            assertThat(p3AfterR1.myItems()).isEmpty();
+
+            room.submit(new RoomCommand.HostCommand("s1", "st-2", "START_GAME", Map.of("gameId", "silent_actor"))).join();
+            var p1ObserveSnap = outbound.findLastPayload("s1", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
             var p3NextRoundSnap = outbound.findLastPayload("s3", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
             assertThat(p3NextRoundSnap.roomStatus()).isEqualTo("IN_GAME");
             assertThat(p3NextRoundSnap.selfSpectating()).isFalse();
-            assertThat(((Blind777Game.PlayerView) p3NextRoundSnap.gameView()).totalPlayers()).isEqualTo(3);
+            assertThat(p1ObserveSnap.stageControls().canAdvancePhase()).isTrue();
+
+            // 房主在观察期一键【进入指认】，立即切换至 VOTING 且 canAdvancePhase 收起
+            room.submit(new RoomCommand.HostCommand("s1", "adv-sa", "ADVANCE_PHASE", Map.of())).join();
+            var p1VoteSnap = outbound.findLastPayload("s1", "STATE_SNAPSHOT", RoomActor.StateSnapshotPayload.class);
+            assertThat(((SilentActorGame.PlayerView) p1VoteSnap.gameView()).phase()).isEqualTo("VOTING");
+            assertThat(p1VoteSnap.stageControls().canAdvancePhase()).isFalse();
         } finally {
             room.shutdown();
         }

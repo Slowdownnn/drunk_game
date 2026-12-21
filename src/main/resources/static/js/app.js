@@ -60,6 +60,19 @@
         <path d="M3.5 18C4.2 15.5 6.2 14.2 8.5 14.2C10.8 14.2 12.8 15.5 13.5 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
         <path d="M13 14.8C13.8 14.4 14.6 14.2 15.5 14.2C17.8 14.2 19.8 15.5 20.5 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
       </svg>`
+    },
+    number_clash: {
+      tint: 'orange',
+      svg: `<svg viewBox="0 0 24 24" fill="none">
+        <path d="M9 4L7 20M17 4L15 20M4.5 9.5H20M3.5 14.5H19" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+      </svg>`
+    },
+    silent_actor: {
+      tint: 'rose',
+      svg: `<svg viewBox="0 0 24 24" fill="none">
+        <path d="M2.5 12C4.6 7.8 8 5.5 12 5.5C16 5.5 19.4 7.8 21.5 12C19.4 16.2 16 18.5 12 18.5C8 18.5 4.6 16.2 2.5 12Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
+      </svg>`
     }
   };
 
@@ -110,8 +123,15 @@
     }
   };
 
+  function canVibrateNow() {
+    if (App.role === 'DISPLAY') return false;
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false;
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
+    return true;
+  }
+
   function triggerHapticFlash(pattern, flash = true) {
-    if (navigator.vibrate) {
+    if (canVibrateNow()) {
       try { navigator.vibrate(pattern); } catch (_) {}
     }
     if (flash) {
@@ -165,6 +185,7 @@
     cupAnimFrame: null,
     greenShownPerf: null,
     lastReactionSignal: '',
+    lastSilentPhase: '',
 
     shadyModePref: 'AUTO',
     playlistIntensityPref: 'WILD',
@@ -1453,6 +1474,7 @@
       App.cupHoldStartPerf = null;
       App.greenShownPerf = null;
       App.lastReactionSignal = '';
+      App.lastSilentPhase = '';
       cancelAnimationFrame(App.blindAnimFrame);
       cancelAnimationFrame(App.cupAnimFrame);
       Sound.settle();
@@ -1467,11 +1489,17 @@
     ruleEl.textContent = game.shortRule;
     ruleEl.classList.toggle('is-hidden', snap.roomStatus !== 'IN_GAME');
 
+    const stageEl = document.getElementById('view-stage');
+    if (stageEl) {
+      stageEl.classList.toggle('is-summary-stage', snap.roomStatus === 'SUMMARY');
+    }
+
     const hostControls = document.getElementById('stage-host-controls');
     const showHostInGame = !!(snap.selfIsHost && snap.roomStatus === 'IN_GAME');
     hostControls.classList.toggle('is-hidden', !showHostInGame);
     if (showHostInGame) {
       const caps = snap.stageControls || {};
+      document.getElementById('btn-host-advance').classList.toggle('is-hidden', !caps.canAdvancePhase);
       document.getElementById('btn-host-skip-turn').classList.toggle('is-hidden', !caps.canSkipTurn);
       document.getElementById('btn-host-reroll').classList.toggle('is-hidden', !caps.canRerollPrompt);
     }
@@ -1606,6 +1634,16 @@
         stopBombHeartbeat();
         document.body.classList.remove('bomb-danger-mode');
         renderTeamSync(canvas, snap);
+        break;
+      case 'number_clash':
+        stopBombHeartbeat();
+        document.body.classList.remove('bomb-danger-mode');
+        renderNumberClash(canvas, snap, players);
+        break;
+      case 'silent_actor':
+        stopBombHeartbeat();
+        document.body.classList.remove('bomb-danger-mode');
+        renderSilentActor(canvas, snap, players);
         break;
       default:
         canvas.innerHTML = `<p class="caption-muted">暂未支持该游戏视图</p>`;
@@ -2303,7 +2341,7 @@
     const interval = tempoLevel >= 3 ? 280 : (tempoLevel === 2 ? 480 : 760);
     App.bombTickTimer = setInterval(() => {
       Sound.tick(tempoLevel >= 3);
-      if (isHolder && navigator.vibrate) {
+      if (isHolder && canVibrateNow()) {
         try { navigator.vibrate(tempoLevel >= 3 ? 80 : 40); } catch (_) {}
       }
     }, interval);
@@ -2475,6 +2513,290 @@
       </div>
     `;
     bindCountdown('vote-cd', v.deadlineMs);
+
+    if (!v.myVotedTargetId) {
+      canvas.querySelectorAll('.ios-vote-card').forEach((btn) => {
+        btn.onclick = () => {
+          Sound.tap();
+          sendWs('GAME_ACTION', {
+            actionType: 'CAST_VOTE',
+            targetPlayerId: btn.getAttribute('data-target')
+          });
+        };
+      });
+    }
+  }
+
+  // --- 游戏 H：撞号翻车 ---
+  function renderNumberClash(canvas, snap, players) {
+    const v = snap.gameView;
+    if (!v) return;
+
+    const seatMap = {};
+    (players || []).forEach((p) => { seatMap[p.playerId] = p.seatNumber; });
+
+    if (v.phase === 'FINISHED') {
+      App.stageDomSig = 'nc-end-' + snap.roundNumber;
+      const groups = (v.groups || []).filter((g) => (g.players || []).length > 0);
+      const badgeText = v.noClashRound ? '全员零撞号 · 最怂独饮' : '亮牌揭晓';
+      canvas.innerHTML = `
+        <span class="ios-badge" style="margin-bottom:12px;">${badgeText}</span>
+        <div class="nc-reveal-list">
+          ${groups.map((g, idx) => {
+            const stateCls = g.clashed ? 'is-clashed' : (g.coward ? 'is-coward' : 'is-safe');
+            const tagText = g.clashed ? '撞号翻车' : (g.coward ? '最小最怂' : '安全');
+            const chipsHtml = (g.players || []).map((p) => `
+              <span class="nc-player-pill">
+                <span class="avatar-circle" style="width:20px;height:20px;font-size:10px;background:${avatarColorFor(seatMap[p.playerId] || 1)};">${escapeHtml(initialOf(p.nickname))}</span>
+                <span>${escapeHtml(p.nickname)}</span>
+              </span>
+            `).join('');
+            return `
+              <div class="nc-reveal-row ${stateCls}" style="animation-delay:${Math.min(idx * 70, 280)}ms;">
+                <div class="nc-num-badge">${g.number}</div>
+                <div class="nc-players-wrap">${chipsHtml}</div>
+                <span class="nc-status-tag ${stateCls}">${tagText}</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    const doneCount = (v.pickedPlayerIds || []).length;
+    const totalCount = v.requiredPickers || 1;
+    const maxNum = v.maxNumber || 5;
+
+    if (snap.viewerRole === 'DISPLAY' || snap.selfSpectating) {
+      const tiles = [];
+      for (let n = 1; n <= maxNum; n++) {
+        tiles.push(`<div class="nc-num-btn is-preview">${n}</div>`);
+      }
+      canvas.innerHTML = `
+        <div class="bomb-topic-title" style="font-size:${snap.viewerRole === 'DISPLAY' ? '26px' : '20px'};margin:4px 0 8px;">比手势互骗 · 暗选 1~${maxNum}</div>
+        <p class="caption-muted" style="margin-bottom:16px;">撞号全喝 · 全员不撞则选最小数独喝</p>
+        <div class="nc-grid cols-${Math.min(maxNum, 5)}">${tiles.join('')}</div>
+        <p class="caption-muted" style="margin-top:16px;font-size:15px;">已锁定 ${doneCount} / ${totalCount} · <span id="nc-cd"></span></p>
+      `;
+      bindCountdown('nc-cd', v.deadlineMs);
+      return;
+    }
+
+    const sig = `nc-play-${snap.roundNumber}-${maxNum}-${v.myPickedNumber || 'none'}`;
+    if (App.stageDomSig === sig && document.getElementById('nc-progress')) {
+      document.getElementById('nc-progress').textContent = `已锁定 ${doneCount}/${totalCount}`;
+      bindCountdown('nc-cd', v.deadlineMs);
+      return;
+    }
+    App.stageDomSig = sig;
+
+    const buttons = [];
+    for (let n = 1; n <= maxNum; n++) {
+      const picked = v.myPickedNumber === n;
+      buttons.push(`
+        <button type="button" class="nc-num-btn ${picked ? 'is-picked' : ''}" data-num="${n}" ${v.myPickedNumber ? 'disabled' : ''}>
+          <span>${n}</span>
+        </button>
+      `);
+    }
+
+    const hintText = v.myPickedNumber
+      ? `已暗锁数字「${v.myPickedNumber}」，抬头看看谁在慌！`
+      : '先抬头眼神试探或比手势忽悠，再点选一个数字';
+
+    canvas.innerHTML = `
+      <div class="caption-muted" style="margin-bottom:6px;"><span id="nc-progress">已锁定 ${doneCount}/${totalCount}</span> · <span id="nc-cd"></span></div>
+      <div style="font-size:15px;font-weight:600;margin-bottom:16px;">${hintText}</div>
+      <div class="nc-grid cols-${Math.min(maxNum, 5)}">${buttons.join('')}</div>
+    `;
+    bindCountdown('nc-cd', v.deadlineMs);
+
+    if (!v.myPickedNumber) {
+      canvas.querySelectorAll('.nc-num-btn').forEach((btn) => {
+        btn.onclick = () => {
+          Sound.tap();
+          sendWs('GAME_ACTION', {
+            actionType: 'PICK_NUMBER',
+            number: Number(btn.getAttribute('data-num'))
+          });
+        };
+      });
+    }
+  }
+
+  // --- 游戏 I：无声影帝 ---
+  function renderSilentActor(canvas, snap, players) {
+    const v = snap.gameView;
+    if (!v) return;
+
+    const seatMap = {};
+    (players || []).forEach((p) => { seatMap[p.playerId] = p.seatNumber; });
+
+    if (v.phase === 'VOTING' && App.lastSilentPhase === 'OBSERVING') {
+      Sound.tick(true);
+      triggerHapticFlash([80, 40, 80], false);
+      speakDealer('观察时间到，低头一键投票揪出影帝！');
+    }
+    App.lastSilentPhase = v.phase;
+
+    if (v.phase === 'FINISHED') {
+      App.stageDomSig = 'sa-end-' + snap.roundNumber;
+      const losers = new Set(v.loserPlayerIds || []);
+      const tallies = v.tallies || [];
+      const totalVotes = Math.max(1, tallies.reduce((acc, t) => acc + (t.votes || 0), 0));
+      const actorColor = avatarColorFor(seatMap[v.revealedActorId] || 1);
+      const outcomeCls = v.actorCaught ? 'caught' : 'escaped';
+      const outcomeLabel = v.actorCaught ? '演技穿帮 · 影帝落网' : '完美隐身 · 影帝封神';
+
+      canvas.innerHTML = `
+        <div class="sa-reveal-hero ${outcomeCls}">
+          <span class="ios-badge">${outcomeLabel}</span>
+          <div class="sa-reveal-actor-row">
+            <span class="avatar-circle" style="width:36px;height:36px;font-size:15px;background:${actorColor};">${escapeHtml(initialOf(v.revealedActorNickname))}</span>
+            <strong style="font-size:20px;">${escapeHtml(v.revealedActorNickname || '')}</strong>
+            <span class="sa-actor-pill">本局影帝</span>
+          </div>
+          <div class="sa-reveal-action">秘密动作：「${escapeHtml(v.revealedAction || '')}」</div>
+        </div>
+        <div class="ios-inset-list" style="margin-top:14px;">
+          ${tallies.map((t, idx) => `
+            <div class="ios-list-row ${losers.has(t.playerId) ? 'is-loser' : ''}">
+              <div class="row-bar-fill" data-pct="${Math.round((t.votes / totalVotes) * 100)}"></div>
+              <span style="display:inline-flex;align-items:center;gap:8px;">
+                <span class="avatar-circle" style="width:24px;height:24px;font-size:11px;background:${avatarColorFor(seatMap[t.playerId] || (idx + 1))};">
+                  ${escapeHtml(initialOf(t.nickname))}
+                </span>
+                <span>${escapeHtml(t.nickname)}</span>
+                ${t.actor ? '<span class="sa-actor-pill">影帝</span>' : ''}
+              </span>
+              <span>${t.votes} 票</span>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      setTimeout(() => {
+        requestAnimationFrame(() => {
+          canvas.querySelectorAll('.row-bar-fill').forEach((bar) => {
+            bar.style.width = bar.getAttribute('data-pct') + '%';
+          });
+        });
+      }, 150);
+      return;
+    }
+
+    // 阶段 1：抬头观察期（全员长按偷看身份底牌，防邻座瞄屏）
+    if (v.phase === 'OBSERVING') {
+      if (snap.viewerRole === 'DISPLAY' || snap.selfSpectating) {
+        canvas.innerHTML = `
+          <div class="sa-observe-ring"><span id="sa-obs-cd">25s</span></div>
+          <div class="bomb-topic-title" style="font-size:${snap.viewerRole === 'DISPLAY' ? '28px' : '22px'};margin:10px 0 8px;">全员抬头互盯！</div>
+          <p class="caption-muted" style="max-width:360px;">全场隐藏着 1 名【无声影帝】，盯紧每个人的眼神、表情与小动作！</p>
+        `;
+        bindCountdown('sa-obs-cd', v.phaseDeadlineMs);
+        return;
+      }
+
+      const sig = `sa-obs-${snap.roundNumber}-${v.isActor ? '1' : '0'}-${v.secretAction || ''}`;
+      if (App.stageDomSig === sig && document.getElementById('sa-obs-cd')) {
+        bindCountdown('sa-obs-cd', v.phaseDeadlineMs);
+        return;
+      }
+      App.stageDomSig = sig;
+
+      const roleTitle = v.isActor ? '你是本局【无声影帝】' : '你是【酒桌侦探】';
+      const secretBody = v.isActor
+        ? `<div class="sa-role-badge actor">${roleTitle}</div>
+           <div class="sa-action-text">${escapeHtml(v.secretAction || '')}</div>
+           <div class="caption-muted" style="margin-top:6px;">趁倒计时结束前自然演完，别被看穿！</div>`
+        : `<div class="sa-role-badge detective">${roleTitle}</div>
+           <div class="sa-action-text">放下手机，抬头盯紧全场！</div>
+           <div class="caption-muted" style="margin-top:6px;">找出正在偷偷做小动作的那个人</div>`;
+
+      canvas.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+          <span class="ios-badge">抬头观察期</span>
+          <span class="caption-muted">剩余 <strong id="sa-obs-cd">25s</strong> 后进入指认</span>
+        </div>
+        <div id="sa-peek-card" class="sa-peek-card">
+          <div id="sa-peek-mask">
+            <div class="quest-mask-title">按住此处偷看底牌</div>
+            <div class="caption-muted" style="margin-top:6px;">看完松手自动隐藏，然后抬头观察全场</div>
+          </div>
+          <div id="sa-peek-secret" class="is-hidden">${secretBody}</div>
+        </div>
+      `;
+      bindCountdown('sa-obs-cd', v.phaseDeadlineMs);
+
+      const peekCard = document.getElementById('sa-peek-card');
+      const maskEl = document.getElementById('sa-peek-mask');
+      const secretEl = document.getElementById('sa-peek-secret');
+      const showRole = (e) => {
+        e.preventDefault();
+        Sound.unlock();
+        maskEl.classList.add('is-hidden');
+        secretEl.classList.remove('is-hidden');
+        peekCard.classList.add('is-peeking');
+      };
+      const hideRole = () => {
+        maskEl.classList.remove('is-hidden');
+        secretEl.classList.add('is-hidden');
+        peekCard.classList.remove('is-peeking');
+      };
+      peekCard.addEventListener('pointerdown', showRole);
+      peekCard.addEventListener('pointerup', hideRole);
+      peekCard.addEventListener('pointercancel', hideRole);
+      peekCard.addEventListener('pointerleave', hideRole);
+      peekCard.addEventListener('contextmenu', (e) => e.preventDefault());
+      return;
+    }
+
+    // 阶段 2：全员指认投票（影帝同样投出一张干扰票，防止邻座看出谁没点屏幕）
+    const votedCount = (v.votedPlayerIds || []).length;
+    const totalCount = v.requiredVoters || 1;
+
+    if (snap.viewerRole === 'DISPLAY' || snap.selfSpectating) {
+      canvas.innerHTML = `
+        <span class="ios-badge">指认影帝</span>
+        <div class="bomb-topic-title" style="font-size:${snap.viewerRole === 'DISPLAY' ? '28px' : '22px'};margin:14px 0;">谁是刚才的【无声影帝】？</div>
+        <p class="caption-muted" style="font-size:16px;">已指认 ${votedCount} / ${totalCount} · <span id="sa-vote-cd"></span></p>
+      `;
+      bindCountdown('sa-vote-cd', v.phaseDeadlineMs);
+      return;
+    }
+
+    const voteCandidates = (v.candidates || []).filter((c) => c.playerId !== snap.selfPlayerId);
+    const sig = `sa-vote-${snap.roundNumber}-${v.myVotedTargetId || 'none'}-${voteCandidates.map((c) => c.playerId).join('.')}`;
+    if (App.stageDomSig === sig && document.getElementById('sa-vote-progress')) {
+      document.getElementById('sa-vote-progress').textContent = `已指认 ${votedCount}/${totalCount}`;
+      bindCountdown('sa-vote-cd', v.phaseDeadlineMs);
+      return;
+    }
+    App.stageDomSig = sig;
+
+    const actorTip = v.isActor
+      ? `<div class="sa-actor-decoy-hint">你是影帝 · 请随手投一位朋友伪装自己</div>`
+      : `<div style="font-size:18px;font-weight:700;margin:4px 0 14px;">你怀疑谁是刚才的【无声影帝】？</div>`;
+
+    canvas.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+        <span class="ios-badge">指认影帝</span>
+        <span class="caption-muted"><span id="sa-vote-progress">已指认 ${votedCount}/${totalCount}</span> · <span id="sa-vote-cd"></span></span>
+      </div>
+      ${actorTip}
+      <div class="ios-vote-grid">
+        ${voteCandidates.map((c, idx) => {
+          const picked = v.myVotedTargetId === c.playerId;
+          const color = avatarColorFor(seatMap[c.playerId] || (idx + 1));
+          return `<button type="button" class="ios-vote-card ${picked ? 'is-selected' : ''}"
+                          data-target="${escapeHtml(c.playerId)}" ${v.myVotedTargetId ? 'disabled' : ''}>
+            <span class="avatar-circle" style="background:${color};">${escapeHtml(initialOf(c.nickname))}</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.nickname)}</span>
+          </button>`;
+        }).join('')}
+      </div>
+    `;
+    bindCountdown('sa-vote-cd', v.phaseDeadlineMs);
 
     if (!v.myVotedTargetId) {
       canvas.querySelectorAll('.ios-vote-card').forEach((btn) => {
@@ -2963,6 +3285,10 @@
       Sound.tap();
       sendWs('ROOM_COMMAND', { command: 'RANDOM_GAME' });
     };
+    document.getElementById('btn-host-advance').onclick = () => {
+      Sound.tap();
+      sendWs('ROOM_COMMAND', { command: 'ADVANCE_PHASE' });
+    };
     document.getElementById('btn-host-skip-turn').onclick = () => {
       Sound.tap();
       sendWs('ROOM_COMMAND', { command: 'SKIP_CURRENT_TURN' });
@@ -3236,7 +3562,8 @@
     const PROMPT_PLACEHOLDERS = {
       SHADY_VOTE: '例如：在座谁最像会偷吃朋友外卖还不承认的人？',
       BOMB_PASS: '例如：说出一个绝对不会带前任去的地方',
-      TEAM_SYNC: '请用 / 分隔两个选项，例如：吃火锅 / 吃烧烤'
+      TEAM_SYNC: '请用 / 分隔两个选项，例如：吃火锅 / 吃烧烤',
+      SILENT_ACTOR: '例如：自然地端起酒杯假装喝一口再放回桌面'
     };
 
     document.getElementById('btn-open-prompt').onclick = () => {

@@ -27,6 +27,7 @@ public class RoomQuestionDeck implements QuestionSupplier {
     public static final String CAT_SHADY_VOTE = "SHADY_VOTE";
     public static final String CAT_BOMB_PASS = "BOMB_PASS";
     public static final String CAT_TEAM_SYNC = "TEAM_SYNC";
+    public static final String CAT_SILENT_ACTOR = "SILENT_ACTOR";
 
     private final RandomGenerator random;
     private final PromptLibraryService promptLibrary;
@@ -136,6 +137,7 @@ public class RoomQuestionDeck implements QuestionSupplier {
         return switch (u) {
             case CAT_BOMB_PASS -> CAT_BOMB_PASS;
             case CAT_TEAM_SYNC -> CAT_TEAM_SYNC;
+            case CAT_SILENT_ACTOR -> CAT_SILENT_ACTOR;
             default -> CAT_SHADY_VOTE;
         };
     }

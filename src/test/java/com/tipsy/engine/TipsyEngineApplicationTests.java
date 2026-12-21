@@ -56,8 +56,10 @@ class TipsyEngineApplicationTests {
                         "bomb_pass",
                         "greedy_cup",
                         "high_low",
+                        "number_clash",
                         "reaction_light",
                         "shady_vote",
+                        "silent_actor",
                         "team_sync"
                 );
 

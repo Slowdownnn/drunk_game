@@ -931,6 +931,26 @@ public class RoomActor {
                         recoverFromPluginFailure(pluginEx, now);
                     }
                 }
+                case "ADVANCE_PHASE" -> {
+                    if (status != RoomStatus.IN_GAME || currentGame == null || currentGameState == null) {
+                        throw new TipsyException(ErrorCode.INVALID_STAGE, "当前不在游戏进行阶段");
+                    }
+                    if (!currentGame.engine().supportsAdvancePhase(currentGameState)) {
+                        throw new TipsyException(ErrorCode.INVALID_STAGE, "当前阶段不支持提前推进");
+                    }
+                    try {
+                        GameStepResult<Object> res = currentGame.engine()
+                                .onHostAdvancePhase(currentGameState, currentGameContext, now);
+                        if (res.stateChanged()) {
+                            this.phaseVersion++;
+                        }
+                        applyGameStepResult(res, cmd.reqId(), now);
+                    } catch (TipsyException bizEx) {
+                        throw bizEx;
+                    } catch (Exception pluginEx) {
+                        recoverFromPluginFailure(pluginEx, now);
+                    }
+                }
                 case "SET_PROMPT_PACK" -> {
                     String packCode = params.get("packCode") != null ? String.valueOf(params.get("packCode")) : null;
                     String active = questionDeck.setPackCode(packCode);
@@ -1812,7 +1832,9 @@ public class RoomActor {
             for (DrinkPenaltyEvent ev : rawEvents) {
                 if (ev.causedByPlayerId() != null && !penalized.contains(ev.causedByPlayerId())) {
                     RoomPlayer candidate = playersById.get(ev.causedByPlayerId());
-                    if (candidate != null && candidate.isSeated() && candidate.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS) {
+                    if (candidate != null && candidate.isSeated()
+                            && isCurrentRoundParticipant(candidate.playerId())
+                            && candidate.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS) {
                         chosen = candidate;
                         break;
                     }
@@ -1822,7 +1844,10 @@ public class RoomActor {
 
         if (chosen == null) {
             List<RoomPlayer> winners = playersById.values().stream()
-                    .filter(p -> p.isSeated() && !penalized.contains(p.playerId()) && p.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS)
+                    .filter(p -> p.isSeated()
+                            && isCurrentRoundParticipant(p.playerId())
+                            && !penalized.contains(p.playerId())
+                            && p.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS)
                     .toList();
             if (!winners.isEmpty()) {
                 chosen = winners.get(random.nextInt(winners.size()));
@@ -1832,6 +1857,12 @@ public class RoomActor {
         if (chosen != null) {
             grantRandomCardWithToast(chosen, false, now);
         }
+    }
+
+    private boolean isCurrentRoundParticipant(String playerId) {
+        return currentGame == null
+                || currentGameState == null
+                || currentGame.engine().isParticipant(currentGameState, playerId);
     }
 
     private void grantRandomCardWithToast(RoomPlayer recipient, boolean isConsolation, Instant now) {
@@ -2007,7 +2038,8 @@ public class RoomActor {
         HostStageControlsDto stageControls = (status == RoomStatus.IN_GAME && currentGame != null)
                 ? new HostStageControlsDto(
                         currentGame.engine().supportsSkipTurn(),
-                        currentGame.engine().supportsRerollPrompt()
+                        currentGame.engine().supportsRerollPrompt(),
+                        currentGameState != null && currentGame.engine().supportsAdvancePhase(currentGameState)
                 ) : null;
 
         return new SharedSnapshotContext(
@@ -2284,7 +2316,8 @@ public class RoomActor {
 
     public record HostStageControlsDto(
             boolean canSkipTurn,
-            boolean canRerollPrompt
+            boolean canRerollPrompt,
+            boolean canAdvancePhase
     ) {
     }
 
