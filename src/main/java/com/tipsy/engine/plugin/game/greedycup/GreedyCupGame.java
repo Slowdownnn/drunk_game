@@ -16,8 +16,10 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 @GameMeta(
@@ -37,20 +39,28 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
     public static final int MIN_POUR_UNITS = 3;
     public static final double POUR_RATE_PER_SEC = 18.0;
     public static final long TURN_TIMEOUT_SECONDS = 25L;
+    public static final long AWAY_TURN_TIMEOUT_SECONDS = 20L;
     private static final long NETWORK_GRACE_MS = 180L;
 
     @Override
     public GameStepResult<State> onStart(GameContext ctx, List<PlayerRef> players, Instant now) {
         List<String> turnOrder = new ArrayList<>();
         Map<String, String> nicknames = new LinkedHashMap<>();
+        Set<String> inactive = new LinkedHashSet<>();
         for (PlayerRef p : players) {
             turnOrder.add(p.playerId());
             nicknames.put(p.playerId(), p.nickname());
+            if (!p.activelyOnline()) {
+                inactive.add(p.playerId());
+            }
         }
 
-        String firstPlayer = turnOrder.get(ctx.random().nextInt(turnOrder.size()));
+        List<String> onlinePool = turnOrder.stream().filter(id -> !inactive.contains(id)).toList();
+        List<String> pickPool = onlinePool.isEmpty() ? turnOrder : onlinePool;
+        String firstPlayer = pickPool.get(ctx.random().nextInt(pickPool.size()));
         int secretThreshold = MIN_THRESHOLD + ctx.random().nextInt(MAX_THRESHOLD - MIN_THRESHOLD + 1);
-        Instant deadline = now.plusSeconds(TURN_TIMEOUT_SECONDS);
+        boolean firstIsAway = inactive.contains(firstPlayer);
+        Instant deadline = now.plusSeconds(firstIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
 
         State state = new State(
                 Phase.POURING,
@@ -63,7 +73,9 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 0L,
                 deadline.toEpochMilli(),
                 List.of(),
-                null
+                null,
+                inactive,
+                firstIsAway
         );
         return GameStepResult.running(state, deadline);
     }
@@ -113,6 +125,33 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
         if (nowMs >= state.turnDeadlineMs()) {
             String offenderId = state.currentTurnPlayerId();
             String offenderNick = state.nicknames().getOrDefault(offenderId, "超时玩家");
+            // 暂离玩家轮到操作等满 20 秒未回来：自动跳过回合交给下家，保留当前杯中水位继续游戏
+            if (state.inactivePlayerIds().contains(offenderId) && state.turnOrder().size() >= 2) {
+                String nextPlayer = pickNextTurnPlayer(state.turnOrder(), offenderId, state.inactivePlayerIds());
+                boolean nextIsAway = state.inactivePlayerIds().contains(nextPlayer);
+                Instant nextDeadline = now.plusSeconds(nextIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
+                State skipped = new State(
+                        Phase.POURING,
+                        state.turnOrder(),
+                        state.nicknames(),
+                        nextPlayer,
+                        state.currentLevel(),
+                        state.secretThreshold(),
+                        false,
+                        0L,
+                        nextDeadline.toEpochMilli(),
+                        state.history(),
+                        null,
+                        state.inactivePlayerIds(),
+                        nextIsAway
+                );
+                return GameStepResult.runningWithToast(
+                        skipped,
+                        offenderNick + " 暂离超过 20 秒，已自动跳过回合",
+                        nextDeadline
+                );
+            }
+
             State finished = new State(
                     Phase.OVERFLOWED,
                     state.turnOrder(),
@@ -124,7 +163,9 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                     0L,
                     state.turnDeadlineMs(),
                     state.history(),
-                    offenderId
+                    offenderId,
+                    state.inactivePlayerIds(),
+                    state.turnAwayExtended()
             );
             DrinkPenaltyEvent penalty = DrinkPenaltyEvent.fromGame(
                     GAME_ID,
@@ -140,6 +181,56 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
     }
 
     @Override
+    public GameStepResult<State> onPlayerPresenceChanged(
+            State state,
+            GameContext ctx,
+            String playerId,
+            boolean activelyOnline,
+            Instant now
+    ) {
+        if (state.phase() != Phase.POURING || !state.turnOrder().contains(playerId)) {
+            return GameStepResult.unchanged(state);
+        }
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        boolean changed = activelyOnline ? nextInactive.remove(playerId) : nextInactive.add(playerId);
+        if (!changed) {
+            return GameStepResult.unchanged(state);
+        }
+
+        boolean nextPouring = state.pouring();
+        long nextPourStart = state.pourStartedAtMs();
+        long nextDeadlineMs = state.turnDeadlineMs();
+        boolean nextExtended = state.turnAwayExtended();
+
+        if (!activelyOnline && playerId.equals(state.currentTurnPlayerId())) {
+            // 切后台时若正按住注酒，取消未完成的按压态，避免切走接电话时在口袋里自动溢出
+            nextPouring = false;
+            nextPourStart = 0L;
+            if (!state.turnAwayExtended()) {
+                nextDeadlineMs = now.plusSeconds(AWAY_TURN_TIMEOUT_SECONDS).toEpochMilli();
+                nextExtended = true;
+            }
+        }
+
+        State updated = new State(
+                Phase.POURING,
+                state.turnOrder(),
+                state.nicknames(),
+                state.currentTurnPlayerId(),
+                state.currentLevel(),
+                state.secretThreshold(),
+                nextPouring,
+                nextPourStart,
+                nextDeadlineMs,
+                state.history(),
+                state.loserPlayerId(),
+                nextInactive,
+                nextExtended
+        );
+        return GameStepResult.running(updated, computeNextWakeup(updated, now.toEpochMilli()));
+    }
+
+    @Override
     public GameStepResult<State> onPlayerLeft(State state, GameContext ctx, String playerId, Instant now) {
         if (state.phase() != Phase.POURING || !state.turnOrder().contains(playerId)) {
             return GameStepResult.unchanged(state);
@@ -150,6 +241,8 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
         nextOrder.remove(playerId);
         Map<String, String> nextNicks = new LinkedHashMap<>(state.nicknames());
         nextNicks.remove(playerId);
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(playerId);
 
         if (nextOrder.size() < 2) {
             State ended = new State(
@@ -163,14 +256,20 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                     0L,
                     state.turnDeadlineMs(),
                     state.history(),
-                    null
+                    null,
+                    nextInactive,
+                    false
             );
             return GameStepResult.finish(ended, "在线人数不足 2 人，本局结束", List.of());
         }
 
         boolean wasTurn = playerId.equals(state.currentTurnPlayerId());
         String nextTurn = wasTurn ? nextOrder.get(oldIdx % nextOrder.size()) : state.currentTurnPlayerId();
-        long nextDeadline = wasTurn ? now.plusSeconds(TURN_TIMEOUT_SECONDS).toEpochMilli() : state.turnDeadlineMs();
+        boolean nextAway = nextInactive.contains(nextTurn);
+        long nextDeadline = wasTurn
+                ? now.plusSeconds(nextAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS).toEpochMilli()
+                : state.turnDeadlineMs();
+        boolean nextExtended = wasTurn ? nextAway : state.turnAwayExtended();
 
         State updated = new State(
                 Phase.POURING,
@@ -183,7 +282,9 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 wasTurn ? 0L : state.pourStartedAtMs(),
                 nextDeadline,
                 state.history(),
-                null
+                null,
+                nextInactive,
+                nextExtended
         );
         return GameStepResult.running(updated, computeNextWakeup(updated, now.toEpochMilli()));
     }
@@ -234,6 +335,8 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
         if (state.pouring()) {
             return GameStepResult.unchanged(state);
         }
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(state.currentTurnPlayerId());
         State updated = new State(
                 Phase.POURING,
                 state.turnOrder(),
@@ -245,7 +348,9 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 now.toEpochMilli(),
                 state.turnDeadlineMs(),
                 state.history(),
-                null
+                null,
+                nextInactive,
+                state.turnAwayExtended()
         );
         return GameStepResult.running(updated, computeNextWakeup(updated, now.toEpochMilli()));
     }
@@ -287,9 +392,12 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 newLevel
         ));
 
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(action.playerId());
         int idx = state.turnOrder().indexOf(action.playerId());
         String nextPlayer = state.turnOrder().get((idx + 1) % state.turnOrder().size());
-        Instant nextDeadline = now.plusSeconds(TURN_TIMEOUT_SECONDS);
+        boolean nextIsAway = nextInactive.contains(nextPlayer);
+        Instant nextDeadline = now.plusSeconds(nextIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
 
         State updated = new State(
                 Phase.POURING,
@@ -302,7 +410,9 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
                 0L,
                 nextDeadline.toEpochMilli(),
                 nextHistory,
-                null
+                null,
+                nextInactive,
+                nextIsAway
         );
         return GameStepResult.running(updated, nextDeadline);
     }
@@ -368,6 +478,18 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
         return state.history().isEmpty() ? null : state.history().getLast().playerId();
     }
 
+    private static String pickNextTurnPlayer(List<String> turnOrder, String currentId, Set<String> inactiveIds) {
+        int size = turnOrder.size();
+        int idx = Math.max(0, turnOrder.indexOf(currentId));
+        for (int step = 1; step < size; step++) {
+            String candidate = turnOrder.get((idx + step) % size);
+            if (!inactiveIds.contains(candidate)) {
+                return candidate;
+            }
+        }
+        return turnOrder.get((idx + 1) % size);
+    }
+
     public enum Phase {
         POURING,
         OVERFLOWED
@@ -392,12 +514,32 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
             long pourStartedAtMs,
             long turnDeadlineMs,
             List<PourRecord> history,
-            String loserPlayerId
+            String loserPlayerId,
+            Set<String> inactivePlayerIds,
+            boolean turnAwayExtended
     ) {
+        public State(
+                Phase phase,
+                List<String> turnOrder,
+                Map<String, String> nicknames,
+                String currentTurnPlayerId,
+                int currentLevel,
+                int secretThreshold,
+                boolean pouring,
+                long pourStartedAtMs,
+                long turnDeadlineMs,
+                List<PourRecord> history,
+                String loserPlayerId
+        ) {
+            this(phase, turnOrder, nicknames, currentTurnPlayerId, currentLevel, secretThreshold,
+                    pouring, pourStartedAtMs, turnDeadlineMs, history, loserPlayerId, Set.of(), false);
+        }
+
         public State {
             turnOrder = List.copyOf(turnOrder);
             nicknames = Map.copyOf(nicknames);
             history = List.copyOf(history);
+            inactivePlayerIds = inactivePlayerIds == null ? Set.of() : Set.copyOf(inactivePlayerIds);
         }
     }
 

@@ -24,9 +24,10 @@ public class RoomPlayer {
     private final int seatNumber;
     private String nickname;
     private boolean host;
-    private boolean connected;
+    private boolean wsConnected;
+    private PresenceStatus presenceStatus;
     private Instant httpPresenceUntil;
-    private Instant disconnectedAt;
+    private Instant inactiveSince;
     private boolean notifiedLeftCurrentRound;
     private String sessionId;
 
@@ -41,7 +42,8 @@ public class RoomPlayer {
         this.seatNumber = seatNumber;
         this.nickname = nickname;
         this.host = host;
-        this.connected = true;
+        this.wsConnected = true;
+        this.presenceStatus = PresenceStatus.ONLINE;
         this.sessionId = sessionId;
     }
 
@@ -122,7 +124,7 @@ public class RoomPlayer {
     }
 
     public PlayerRef toPlayerRef() {
-        return new PlayerRef(playerId, nickname, seatNumber, isConnected());
+        return new PlayerRef(playerId, nickname, seatNumber, isSeated(), isAway());
     }
 
     public String playerId() {
@@ -153,44 +155,114 @@ public class RoomPlayer {
         this.host = host;
     }
 
-    /** WebSocket 在线，或最近仍在通过 HTTP 同步/动作接口活跃，都视为在线。 */
+    public PresenceStatus presenceStatus() {
+        return presenceStatus;
+    }
+
+    /** 玩家页面正处于前台活跃连接状态（WebSocket 或最近 HTTP 同步在线，且未切后台暂离）。 */
+    public boolean isActivelyOnline() {
+        return presenceStatus == PresenceStatus.ONLINE;
+    }
+
+    /** 玩家处于手机切后台主动暂离状态。 */
+    public boolean isAway() {
+        return presenceStatus == PresenceStatus.AWAY;
+    }
+
+    /** 玩家仍在酒桌座位中（前台在线或宽限期内暂离，不含已掉线 OFFLINE）。 */
+    public boolean isSeated() {
+        return presenceStatus != PresenceStatus.OFFLINE;
+    }
+
+    public boolean hasActiveWsSession() {
+        return wsConnected && sessionId != null;
+    }
+
+    /** 兼容语义：前台在线视为 connected。 */
     public boolean isConnected() {
-        return connected || httpPresenceUntil != null;
+        return isActivelyOnline();
     }
 
-    public void markConnected(String newSessionId) {
-        this.connected = true;
-        this.disconnectedAt = null;
+    public boolean markConnected(String newSessionId) {
+        boolean wasActivelyOnline = isActivelyOnline();
+        this.wsConnected = true;
+        this.presenceStatus = PresenceStatus.ONLINE;
+        this.inactiveSince = null;
         this.sessionId = newSessionId;
+        return !wasActivelyOnline;
     }
 
-    public void markDisconnected(Instant when) {
-        this.connected = false;
-        this.disconnectedAt = when;
+    public boolean markAway(Instant when) {
+        boolean wasActivelyOnline = isActivelyOnline();
+        this.wsConnected = false;
+        this.httpPresenceUntil = null;
         this.sessionId = null;
-    }
-
-    /** 记录一次 HTTP 活跃；返回 true 表示玩家因此从离线恢复为在线。 */
-    public boolean touchHttpPresence(Instant when, java.time.Duration ttl) {
-        boolean wasOnline = isConnected();
-        this.httpPresenceUntil = when.plus(ttl);
-        if (!this.connected) {
-            this.disconnectedAt = when;
+        if (this.inactiveSince == null) {
+            this.inactiveSince = when;
         }
-        return !wasOnline;
+        if (this.presenceStatus != PresenceStatus.OFFLINE) {
+            this.presenceStatus = PresenceStatus.AWAY;
+        }
+        return wasActivelyOnline;
     }
 
-    /** HTTP 活跃过期；返回 true 表示玩家因此变为离线。 */
+    public boolean markDisconnected(Instant when) {
+        boolean wasActivelyOnline = isActivelyOnline();
+        this.wsConnected = false;
+        this.sessionId = null;
+        if (this.httpPresenceUntil != null && when.isBefore(this.httpPresenceUntil)) {
+            if (this.inactiveSince == null) {
+                this.inactiveSince = when;
+            }
+            return false;
+        }
+        this.httpPresenceUntil = null;
+        if (this.presenceStatus != PresenceStatus.AWAY) {
+            this.presenceStatus = PresenceStatus.OFFLINE;
+            if (this.inactiveSince == null) {
+                this.inactiveSince = when;
+            }
+        }
+        return wasActivelyOnline;
+    }
+
+    /** 记录一次 HTTP 活跃；返回 true 表示玩家从 AWAY 或 OFFLINE 恢复为前台 ONLINE。 */
+    public boolean touchHttpPresence(Instant when, java.time.Duration ttl) {
+        boolean wasActivelyOnline = isActivelyOnline();
+        this.httpPresenceUntil = when.plus(ttl);
+        this.presenceStatus = PresenceStatus.ONLINE;
+        this.inactiveSince = null;
+        return !wasActivelyOnline;
+    }
+
+    /** HTTP 活跃过期；返回 true 表示玩家因此变为 OFFLINE。 */
     public boolean expireHttpPresence(Instant now) {
         if (httpPresenceUntil != null && !now.isBefore(httpPresenceUntil)) {
             httpPresenceUntil = null;
-            return !connected;
+            if (!wsConnected && presenceStatus == PresenceStatus.ONLINE) {
+                presenceStatus = PresenceStatus.OFFLINE;
+                inactiveSince = now;
+                return true;
+            }
         }
         return false;
     }
 
+    /** 暂离超过当前阶段宽限期后降级为 OFFLINE。 */
+    public boolean downgradeAwayToOffline() {
+        if (presenceStatus == PresenceStatus.AWAY) {
+            presenceStatus = PresenceStatus.OFFLINE;
+            return true;
+        }
+        return false;
+    }
+
+    public Instant inactiveSince() {
+        return inactiveSince;
+    }
+
     public Instant disconnectedAt() {
-        return disconnectedAt;
+        return inactiveSince;
     }
 
     public boolean isNotifiedLeftCurrentRound() {

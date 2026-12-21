@@ -98,6 +98,13 @@ public class TipsyWebSocketHandler extends TextWebSocketHandler {
                     RoomActor room = requireBoundRoom(sessionId);
                     room.submit(new RoomCommand.SyncCommand(sessionId, env.reqId()));
                 }
+                case "AWAY" -> {
+                    String boundCode = sessionRegistry.getBoundRoom(sessionId);
+                    if (boundCode != null) {
+                        roomManager.findRoom(boundCode)
+                                .ifPresent(room -> room.submit(new RoomCommand.AwayCommand(sessionId, null)));
+                    }
+                }
                 case "JOIN" -> {
                     String roomCode = env.payloadString("roomCode");
                     String nickname = env.payloadString("nickname");

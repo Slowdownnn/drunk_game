@@ -17,9 +17,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.random.RandomGenerator;
 
 @Component
@@ -42,6 +44,7 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
     public static final double EQUAL_HIT_BONUS = 1.5;
     public static final double MAX_POT = 4.0;
     public static final long TURN_TIMEOUT_SECONDS = 25L;
+    public static final long AWAY_TURN_TIMEOUT_SECONDS = 20L;
 
     private static final List<String> SUITS = List.of("♠", "♥", "♣", "♦");
 
@@ -49,15 +52,22 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
     public GameStepResult<State> onStart(GameContext ctx, List<PlayerRef> players, Instant now) {
         List<String> turnOrder = new ArrayList<>();
         Map<String, String> nicknames = new LinkedHashMap<>();
+        Set<String> inactive = new LinkedHashSet<>();
         for (PlayerRef p : players) {
             turnOrder.add(p.playerId());
             nicknames.put(p.playerId(), p.nickname());
+            if (!p.activelyOnline()) {
+                inactive.add(p.playerId());
+            }
         }
 
         List<PokerCard> deck = buildShuffledDeck(ctx.random(), null);
         PokerCard firstCard = deck.removeFirst();
-        String firstPlayer = turnOrder.get(ctx.random().nextInt(turnOrder.size()));
-        Instant deadline = now.plusSeconds(TURN_TIMEOUT_SECONDS);
+        List<String> onlinePool = turnOrder.stream().filter(id -> !inactive.contains(id)).toList();
+        List<String> pickPool = onlinePool.isEmpty() ? turnOrder : onlinePool;
+        String firstPlayer = pickPool.get(ctx.random().nextInt(pickPool.size()));
+        boolean firstIsAway = inactive.contains(firstPlayer);
+        Instant deadline = now.plusSeconds(firstIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
 
         State state = new State(
                 Phase.PLAYING,
@@ -73,7 +83,9 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
                 deadline.toEpochMilli(),
                 List.of(),
                 null,
-                null
+                null,
+                inactive,
+                firstIsAway
         );
         return GameStepResult.running(state, deadline);
     }
@@ -104,6 +116,37 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
         if (now.toEpochMilli() >= state.turnDeadlineMs()) {
             String offenderId = state.currentTurnPlayerId();
             String offenderNick = state.nicknames().getOrDefault(offenderId, "超时玩家");
+            // 暂离玩家轮到操作等满 20 秒未回来：自动跳过回合交给下家，绝不卡桌或误炸全桌酒池
+            if (state.inactivePlayerIds().contains(offenderId) && state.turnOrder().size() >= 2) {
+                String nextPlayer = pickNextTurnPlayer(state.turnOrder(), offenderId, state.inactivePlayerIds(), true);
+                boolean nextIsAway = state.inactivePlayerIds().contains(nextPlayer);
+                Instant nextDeadline = now.plusSeconds(nextIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
+                String nextPrevActor = state.currentTurnHits() > 0 ? offenderId : state.previousActorId();
+                State skipped = new State(
+                        Phase.PLAYING,
+                        state.turnOrder(),
+                        state.nicknames(),
+                        nextPlayer,
+                        state.currentCard(),
+                        null,
+                        state.remainingDeck(),
+                        state.potUnits(),
+                        state.streak(),
+                        0,
+                        nextDeadline.toEpochMilli(),
+                        state.recentSteps(),
+                        null,
+                        nextPrevActor,
+                        state.inactivePlayerIds(),
+                        nextIsAway
+                );
+                return GameStepResult.runningWithToast(
+                        skipped,
+                        offenderNick + " 暂离超过 20 秒，已自动跳过回合",
+                        nextDeadline
+                );
+            }
+
             State exploded = new State(
                     Phase.EXPLODED,
                     state.turnOrder(),
@@ -118,7 +161,9 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
                     state.turnDeadlineMs(),
                     state.recentSteps(),
                     offenderId,
-                    state.previousActorId()
+                    state.previousActorId(),
+                    state.inactivePlayerIds(),
+                    state.turnAwayExtended()
             );
             DrinkPenaltyEvent penalty = DrinkPenaltyEvent.fromGame(
                     GAME_ID,
@@ -133,6 +178,51 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
     }
 
     @Override
+    public GameStepResult<State> onPlayerPresenceChanged(
+            State state,
+            GameContext ctx,
+            String playerId,
+            boolean activelyOnline,
+            Instant now
+    ) {
+        if (state.phase() != Phase.PLAYING || !state.turnOrder().contains(playerId)) {
+            return GameStepResult.unchanged(state);
+        }
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        boolean changed = activelyOnline ? nextInactive.remove(playerId) : nextInactive.add(playerId);
+        if (!changed) {
+            return GameStepResult.unchanged(state);
+        }
+
+        long nextDeadlineMs = state.turnDeadlineMs();
+        boolean nextExtended = state.turnAwayExtended();
+        if (!activelyOnline && playerId.equals(state.currentTurnPlayerId()) && !state.turnAwayExtended()) {
+            nextDeadlineMs = now.plusSeconds(AWAY_TURN_TIMEOUT_SECONDS).toEpochMilli();
+            nextExtended = true;
+        }
+
+        State updated = new State(
+                Phase.PLAYING,
+                state.turnOrder(),
+                state.nicknames(),
+                state.currentTurnPlayerId(),
+                state.currentCard(),
+                state.fatalDrawnCard(),
+                state.remainingDeck(),
+                state.potUnits(),
+                state.streak(),
+                state.currentTurnHits(),
+                nextDeadlineMs,
+                state.recentSteps(),
+                state.loserPlayerId(),
+                state.previousActorId(),
+                nextInactive,
+                nextExtended
+        );
+        return GameStepResult.running(updated, Instant.ofEpochMilli(nextDeadlineMs));
+    }
+
+    @Override
     public GameStepResult<State> onPlayerLeft(State state, GameContext ctx, String playerId, Instant now) {
         if (state.phase() != Phase.PLAYING || !state.turnOrder().contains(playerId)) {
             return GameStepResult.unchanged(state);
@@ -143,6 +233,8 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
         nextOrder.remove(playerId);
         Map<String, String> nextNicks = new LinkedHashMap<>(state.nicknames());
         nextNicks.remove(playerId);
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(playerId);
 
         if (nextOrder.size() < 2) {
             State ended = new State(
@@ -150,7 +242,8 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
                     nextOrder.isEmpty() ? null : nextOrder.getFirst(),
                     state.currentCard(), null, state.remainingDeck(),
                     state.potUnits(), state.streak(), 0,
-                    state.turnDeadlineMs(), state.recentSteps(), null, null
+                    state.turnDeadlineMs(), state.recentSteps(), null, null,
+                    nextInactive, false
             );
             return GameStepResult.finish(ended, "在线人数不足 2 人，本局取消", List.of());
         }
@@ -158,13 +251,18 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
         boolean wasTurn = playerId.equals(state.currentTurnPlayerId());
         String nextTurn = wasTurn ? nextOrder.get(oldIdx % nextOrder.size()) : state.currentTurnPlayerId();
         int nextHits = wasTurn ? 0 : state.currentTurnHits();
-        long nextDeadline = wasTurn ? now.plusSeconds(TURN_TIMEOUT_SECONDS).toEpochMilli() : state.turnDeadlineMs();
+        boolean nextAway = nextInactive.contains(nextTurn);
+        long nextDeadline = wasTurn
+                ? now.plusSeconds(nextAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS).toEpochMilli()
+                : state.turnDeadlineMs();
+        boolean nextExtended = wasTurn ? nextAway : state.turnAwayExtended();
 
         State updated = new State(
                 Phase.PLAYING, nextOrder, nextNicks, nextTurn,
                 state.currentCard(), null, state.remainingDeck(),
                 state.potUnits(), state.streak(), nextHits,
-                nextDeadline, state.recentSteps(), null, state.previousActorId()
+                nextDeadline, state.recentSteps(), null, state.previousActorId(),
+                nextInactive, nextExtended
         );
         return GameStepResult.running(updated, Instant.ofEpochMilli(nextDeadline));
     }
@@ -244,6 +342,8 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
         };
 
         String actorId = action.playerId();
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(actorId);
         String actorNick = state.nicknames().getOrDefault(actorId, "玩家");
         String choiceLabel = switch (choice) {
             case "HIGHER" -> "猜大";
@@ -268,17 +368,19 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
             double gain = "EQUAL".equals(choice) ? EQUAL_HIT_BONUS : STEP_POT;
             double nextPot = Math.min(MAX_POT, Math.round((state.potUnits() + gain) * 10.0) / 10.0);
             int nextStreak = state.streak() + 1;
-            Instant nextDeadline = now.plusSeconds(TURN_TIMEOUT_SECONDS);
 
             // 若搏撞柱命中，直接酒池暴涨并自动甩锅给下家！
             if ("EQUAL".equals(choice)) {
                 int idx = state.turnOrder().indexOf(actorId);
                 String nextPlayer = state.turnOrder().get((idx + 1) % state.turnOrder().size());
+                boolean nextIsAway = nextInactive.contains(nextPlayer);
+                Instant nextDeadline = now.plusSeconds(nextIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
                 State autoPassed = new State(
                         Phase.PLAYING, state.turnOrder(), state.nicknames(),
                         nextPlayer, drawn, null, mutableDeck,
                         nextPot, nextStreak, 0,
-                        nextDeadline.toEpochMilli(), nextLogs, null, actorId
+                        nextDeadline.toEpochMilli(), nextLogs, null, actorId,
+                        nextInactive, nextIsAway
                 );
                 return GameStepResult.runningWithToast(
                         autoPassed,
@@ -287,11 +389,13 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
                 );
             }
 
+            Instant nextDeadline = now.plusSeconds(TURN_TIMEOUT_SECONDS);
             State continued = new State(
                     Phase.PLAYING, state.turnOrder(), state.nicknames(),
                     actorId, drawn, null, mutableDeck,
                     nextPot, nextStreak, state.currentTurnHits() + 1,
-                    nextDeadline.toEpochMilli(), nextLogs, null, state.previousActorId()
+                    nextDeadline.toEpochMilli(), nextLogs, null, state.previousActorId(),
+                    nextInactive, false
             );
             return GameStepResult.running(continued, nextDeadline);
         }
@@ -305,7 +409,8 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
                 Phase.EXPLODED, state.turnOrder(), state.nicknames(),
                 actorId, prevCard, drawn, mutableDeck,
                 finalPot, state.streak(), state.currentTurnHits(),
-                state.turnDeadlineMs(), nextLogs, actorId, state.previousActorId()
+                state.turnDeadlineMs(), nextLogs, actorId, state.previousActorId(),
+                nextInactive, false
         );
 
         String reason;
@@ -331,17 +436,40 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
         if (state.currentTurnHits() < 1) {
             throw new TipsyException(ErrorCode.INVALID_GAME_ACTION, "本回合至少先猜中 1 次才能甩给下家");
         }
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(actorId);
         int idx = state.turnOrder().indexOf(actorId);
         String nextPlayer = state.turnOrder().get((idx + 1) % state.turnOrder().size());
-        Instant nextDeadline = now.plusSeconds(TURN_TIMEOUT_SECONDS);
+        boolean nextIsAway = nextInactive.contains(nextPlayer);
+        Instant nextDeadline = now.plusSeconds(nextIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
 
         State passed = new State(
                 Phase.PLAYING, state.turnOrder(), state.nicknames(),
                 nextPlayer, state.currentCard(), null, state.remainingDeck(),
                 state.potUnits(), state.streak(), 0,
-                nextDeadline.toEpochMilli(), state.recentSteps(), null, actorId
+                nextDeadline.toEpochMilli(), state.recentSteps(), null, actorId,
+                nextInactive, nextIsAway
         );
         return GameStepResult.running(passed, nextDeadline);
+    }
+
+    private static String pickNextTurnPlayer(
+            List<String> turnOrder,
+            String currentId,
+            Set<String> inactiveIds,
+            boolean preferActiveOnline
+    ) {
+        int size = turnOrder.size();
+        int idx = Math.max(0, turnOrder.indexOf(currentId));
+        if (preferActiveOnline) {
+            for (int step = 1; step < size; step++) {
+                String candidate = turnOrder.get((idx + step) % size);
+                if (!inactiveIds.contains(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        return turnOrder.get((idx + 1) % size);
     }
 
     private static List<PokerCard> buildShuffledDeck(RandomGenerator random, PokerCard exclude) {
@@ -411,13 +539,37 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
             long turnDeadlineMs,
             List<StepLog> recentSteps,
             String loserPlayerId,
-            String previousActorId
+            String previousActorId,
+            Set<String> inactivePlayerIds,
+            boolean turnAwayExtended
     ) {
+        public State(
+                Phase phase,
+                List<String> turnOrder,
+                Map<String, String> nicknames,
+                String currentTurnPlayerId,
+                PokerCard currentCard,
+                PokerCard fatalDrawnCard,
+                List<PokerCard> remainingDeck,
+                double potUnits,
+                int streak,
+                int currentTurnHits,
+                long turnDeadlineMs,
+                List<StepLog> recentSteps,
+                String loserPlayerId,
+                String previousActorId
+        ) {
+            this(phase, turnOrder, nicknames, currentTurnPlayerId, currentCard, fatalDrawnCard,
+                    remainingDeck, potUnits, streak, currentTurnHits, turnDeadlineMs, recentSteps,
+                    loserPlayerId, previousActorId, Set.of(), false);
+        }
+
         public State {
             turnOrder = List.copyOf(turnOrder);
             nicknames = Map.copyOf(nicknames);
             remainingDeck = List.copyOf(remainingDeck);
             recentSteps = List.copyOf(recentSteps);
+            inactivePlayerIds = inactivePlayerIds == null ? Set.of() : Set.copyOf(inactivePlayerIds);
         }
     }
 

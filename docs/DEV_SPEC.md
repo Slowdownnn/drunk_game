@@ -1,6 +1,6 @@
 # Tipsy Engine（微醺引擎）开发规范说明
 
-> 版本：`v1.0.0-draft`  
+> 版本：`v1.1.0`（同步引擎代码 `v0.4.2`）  
 > 适用范围：`tipsy-engine` 服务端核心引擎、小游戏插件、天灾/道具扩展、H5 前端通信协议及测试验收  
 > 核心目标：打造一个**低门槛、高节目效果、插件化易扩展、酒桌弱网场景下高可用**的聚会游戏后端引擎。
 
@@ -40,9 +40,9 @@
 | 组件 | 选型标准 | 说明与兼容备注 |
 | :--- | :--- | :--- |
 | **JDK** | **Java 21 LTS**（推荐） | 充分利用 `record`、`sealed interface`、`switch` 模式匹配及虚拟线程；若部署环境受限，最低兼容 **Java 17 LTS**（需降级部分模式匹配语法，禁止使用预览特性）。 |
-| **框架** | **Spring Boot 3.3.x** | 成熟稳定、生态完善，内置嵌入式 Tomcat。 |
+| **框架** | **Spring Boot 3.4.x** | 成熟稳定、生态完善，内置嵌入式 Tomcat。 |
 | **构建工具** | **Maven 3.9+** | 标准 `pom.xml` 管理依赖，打包为单体可执行 Fat JAR，支持笔记本/轻量云服务器一键启动。 |
-| **实时通信** | **Spring WebSocket（原生 TextWebSocketHandler）** | 不引入 STOMP/SockJS 等重协议，直接使用轻量级 JSON 信封协议，降低调试复杂度与移动端弱网开销。 |
+| **实时通信** | **Spring WebSocket（原生 TextWebSocketHandler）+ HTTP 微同步双通道** | 不引入 STOMP/SockJS 等重协议，直接使用轻量级 JSON 信封协议，并辅以 `/sync`、`/dispatch`、`/away` HTTP 兜底通道，保障移动端弱网与切后台恢复体验。 |
 | **序列化** | **Jackson** | 统一开启 `JavaTimeModule`，禁止暴露内部实体直接序列化；所有协议 DTO 使用 `record`。 |
 | **持久化** | **活跃状态全内存 + 嵌入式 H2 / SQLite** | 活跃房间全内存运行保证毫秒级响应；自定义题库（如真心话/盲投题库）、房间散场战报归档落盘至本地文件库，零外部中间件依赖即可运行（后续可平滑切换 PostgreSQL/MySQL）。 |
 | **前端交付** | **Spring Boot 静态资源托管 H5** | 单体内置轻量 H5（移动端手柄视图 + 桌面横屏 `DISPLAY` 公屏视图），扫码即开，无需 App 审核与更新等待。 |
@@ -158,6 +158,15 @@ public interface MiniGame<S> {
     }
 
     /**
+     * 玩家活跃状态变更钩子（如切后台暂离 AWAY / 异常断线 OFFLINE -> activelyOnline=false；切回前台 -> activelyOnline=true）。
+     * 回合制或投票类游戏可据此启动 20 秒暂离倒计时自动跳过，或在回到前台时恢复正常回合计时。
+     */
+    default GameStepResult<S> onPlayerPresenceChanged(
+            S state, GameContext ctx, String playerId, boolean activelyOnline, Instant now) {
+        return GameStepResult.unchanged(state);
+    }
+
+    /**
      * 视角隔离：构建指定玩家可见的视图数据（绝对不可含他人私密状态）
      */
     Object buildPlayerView(S state, String viewerPlayerId);
@@ -266,7 +275,7 @@ public interface SideQuest {
 
 1. **建包建类**：在 `com.tipsy.engine.plugin.game.<game_id>` 下创建游戏状态 `record`（不可变）及实现 `MiniGame<S>` 的 Spring `@Component` 类。
 2. **标注元数据**：在类上添加 `@GameMeta`，准确填写 `id`、`minPlayers/maxPlayers`、`pace` 与 40 字以内白话规则。
-3. **实现纯粹状态转换**：实现 `onStart` / `onAction` / `onTick` / `onPlayerLeft`，**严禁依赖系统当前时间 `Instant.now()`**，必须使用入参 `Instant now`；结算时只返回 `DrinkPenaltyEvent` 列表。
+3. **实现纯粹状态转换**：实现 `onStart` / `onAction` / `onTick` / `onPlayerLeft`（回合制或投票类玩法同时按需实现 `onPlayerPresenceChanged` 处理 `AWAY` 暂离 20 秒防卡死），**严禁依赖系统当前时间 `Instant.now()`**，必须使用入参 `Instant now`；结算时只返回 `DrinkPenaltyEvent` 列表。
 4. **实现双视角裁剪**：分别编写 `buildPlayerView` 与 `buildScreenView`，确保私密信息不泄露到公屏或其他玩家 DTO 中。
 5. **补齐前端面板与单元测试**：在 H5 前端注册对应 `gameId` 的渲染组件（控制按钮 + 公屏展示），并按第 8 章要求通过至少 5 类单元测试。
 
@@ -328,7 +337,8 @@ public interface SideQuest {
 | 事件 `type` | 方向 | 触发时机与核心职责 |
 | :--- | :--- | :--- |
 | `JOIN` | C2S | 首次扫码入房，携带 `roomCode`、`nickname`、`role`（`PLAYER` / `DISPLAY`）。 |
-| `RECONNECT` | C2S | 断线重连，携带 `roomCode`、`playerToken`。 |
+| `RECONNECT` | C2S | 断线或切回前台重连，携带 `roomCode`、`playerToken`。 |
+| `AWAY` | C2S | 手机切后台/锁屏前主动发送，声明进入 `AWAY` 暂离态并优雅断开长连接（WS 未就绪时回退至 `POST /api/rooms/{roomCode}/away` keepalive 上报）。 |
 | `PING` / `PONG` | 双向 | 每 10 秒客户端发 `PING`（带 `clientTime`），服务端回 `PONG`（带 `serverTime`），用于保活与时钟偏差估算。 |
 | `ROOM_COMMAND` | C2S | 房主控制指令：开始串烧、切下一个游戏、踢出掉线玩家、跳过卡死局、开启/关闭天灾。 |
 | `GAME_ACTION` | C2S | 局内玩家操作，透传给当前 `MiniGame.onAction`。 |
@@ -340,16 +350,23 @@ public interface SideQuest {
 | `TOAST` | S2C | 轻量全局提示（如“天灾【连坐法则】已生效！”“有人发起了举报！”）。 |
 | `ERROR` | S2C | 业务拒绝或系统提示，附带标准 `code`、`message` 与 `reqId`。 |
 
-### 5.3 匿名身份、断线重连与时钟规范
+> **HTTP 微同步兜底端点**（均通过 `X-Player-Token` 鉴权）：
+> - `GET /api/rooms/{roomCode}/sync?sinceSeq={seq}`：前台恢复或弱网兜底按需拉取增量/全量 `STATE_SNAPSHOT`，同时刷新玩家活跃状态（`AWAY/OFFLINE -> ONLINE`）。
+> - `POST /api/rooms/{roomCode}/dispatch`：WS 暂不可用时的动作指令兜底投递通道，与 WS 共用 `RoomActor` 串行队列和 `reqId` 幂等校验。
+> - `POST /api/rooms/{roomCode}/away`：页面切后台且 WS 未处于 `OPEN` 状态时的 `keepalive` 暂离上报兜底。
+
+### 5.3 匿名身份、三态在线管理、断线重连与时钟规范
 
 1. **匿名 Token 机制**：
-   - 玩家首次 `JOIN` 成功后，服务端签发随机高熵 `playerToken`（UUID + HMAC 签名或内存映射随机串）并在 `JOIN_ACK` 返回；
-   - 前端将 `(roomCode, playerToken, nickname)` 写入 `localStorage`；
-   - 酒桌场景下用户锁屏、切微信回消息后回到浏览器，只要 `WebSocket` 断开重连成功，前端自动发送 `RECONNECT`，服务端立即将新 `WebSocketSession` 绑定到原 `Player` 对象并推送最新 `STATE_SNAPSHOT`，**不丢失当前手牌、道具与积分**。
-2. **60 秒断线宽限期（Grace Period）**：
-   - WebSocket 断开后，玩家状态变为 `DISCONNECTED`（头像变灰），**不会立刻踢出房间**；
-   - 宽限期（默认 60 秒）内重连即无缝恢复；
-   - 超过 60 秒且当前游戏因等待该玩家操作而卡住时，自动触发 `MiniGame.onPlayerLeft`（或允许房主一键点击“踢出/跳过其回合”），保障酒局不冷场。
+   - 玩家首次 `JOIN` 成功后，服务端签发随机高熵 `playerToken` 并在 `JOIN_ACK` 返回；
+   - 前端将 `(roomCode, playerToken, nickname)` 写入当前标签页 `sessionStorage`（兼顾单机多标签页联机调试互不顶号）；
+   - 酒桌场景下用户锁屏、切微信回消息后回到浏览器，前端立即通过 HTTP `/sync` 追齐最新画面并重建 WS `RECONNECT`，服务端将新 `WebSocketSession` 绑定到原 `Player` 对象，**不丢失当前手牌、道具与积分**。
+2. **三态在线模型（`ONLINE` / `AWAY` / `OFFLINE`）与分阶段宽限期**：
+   - **`ONLINE`（活跃在线）**：页面位于前台，正常接收 WS 实时推送并参与所有回合、惩罚道具窗口与投票等待。
+   - **`AWAY`（切后台暂离）**：前端仅监听 `visibilitychange === 'hidden'`（不因桌面分屏 `blur` 误触发），立即取消在途轮询、暂停本地计时器与动画、发送 `AWAY` 后以关闭码 `1000` 主动关闭 WS（WS 未开时走 `fetch(..., { keepalive: true })` 上报 `/away`），零空转消耗；服务端停止向其推送高频帧，且不卡住 `PENALTY_WINDOW` 道具窗口、`QUEST_VERIFICATION` 公投及《缺德盲投》结算，但保持其“在座（seated）”资格（仍可作为道具、暗线举报、下一局开局的合法目标，防止锁屏逃避点名）。宽限期按阶段区分：**大厅/战报阶段 5 分钟（300 秒）**、**游戏中 3 分钟（180 秒）**，超时后自动降级为 `OFFLINE`。
+   - **20 秒回合防卡死自动跳过**：在回合制或传炸弹玩法中（如《高低牌滚雪球》《贪心倒酒杯》《夺命定时炸弹》），若当前操作者切后台进入 `AWAY`（或轮到已处于 `AWAY` 的玩家），服务端立即触发 `MiniGame.onPlayerPresenceChanged` 并启动 **20 秒**恢复倒计时（倒酒中则先安全停止按压防误溢）；20 秒内未切回前台则自动跳过本回合或安全传出炸弹，保障整桌节奏优先，且单回合仅武装一次防止反复切屏无限续命。
+   - **`OFFLINE`（异常断线）**：未主动声明 `AWAY` 的网络断开，维持 **60 秒**断线宽限期；宽限期内重连无缝恢复，超时则触发 `MiniGame.onPlayerLeft`（或由房主手动踢出）。
+   - **指数退避重连**：前台发生异常断线时，客户端采用带 `±15%` 随机抖动的指数退避（`1s → 2s → 4s → 8s → 最大 15s`）重连，避免 Wi-Fi 瞬断时全桌同时发起重连风暴；`AWAY` 休眠期间不进行任何重连与轮询。
 3. **服务端权威时钟**：
    - 所有倒计时（炸弹引爆、抢按判定、盲测 7.77 秒比拼）均以服务端 `Clock` 为准。
    - 如《盲测 7.77 秒》等毫秒级强实时读秒游戏，前端可通过连续 3 次 `PING/PONG` 校准 `offset`，或直接由前端上报本地相对耗时（`releaseAt - pressAt`）并由服务端校验时间窗边界（防止作弊传负数或超长伪造）。

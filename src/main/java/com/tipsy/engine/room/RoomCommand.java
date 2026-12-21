@@ -5,6 +5,7 @@ import java.util.Map;
 public sealed interface RoomCommand permits
         RoomCommand.JoinCommand,
         RoomCommand.ReconnectCommand,
+        RoomCommand.AwayCommand,
         RoomCommand.DisconnectCommand,
         RoomCommand.HostCommand,
         RoomCommand.GameActionCommand,
@@ -28,6 +29,12 @@ public sealed interface RoomCommand permits
             String reqId,
             String playerToken,
             ClientRole role
+    ) implements RoomCommand {
+    }
+
+    record AwayCommand(
+            String sessionId,
+            String playerToken
     ) implements RoomCommand {
     }
 

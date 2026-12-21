@@ -124,12 +124,15 @@
     pingTimer: null,
     httpSyncTimer: null,
     httpSyncInFlight: false,
+    httpSyncAbort: null,
     bombTickTimer: null,
     countdownTimer: null,
     pwCountdownTimer: null,
     qvCountdownTimer: null,
     manualExit: false,
     reconnecting: false,
+    reconnectAttempt: 0,
+    isBackgrounded: false,
 
     roomCode: '',
     role: 'PLAYER',
@@ -297,22 +300,39 @@
     return loadSavedSession();
   }
 
-  function scheduleReconnect(delayMs = 900) {
+  function computeBackoffDelayMs(overrideMs) {
+    if (typeof overrideMs === 'number' && overrideMs > 0) {
+      return Math.round(overrideMs * (0.85 + Math.random() * 0.3));
+    }
+    const attempt = App.reconnectAttempt++;
+    const baseMs = Math.min(15000, 1000 * Math.pow(2, attempt));
+    return Math.round(baseMs * (0.85 + Math.random() * 0.3));
+  }
+
+  function scheduleReconnect(overrideMs) {
     clearTimeout(App.reconnectTimer);
+    App.reconnectTimer = null;
+    if (App.manualExit || App.isBackgrounded || document.visibilityState === 'hidden') {
+      return;
+    }
     const creds = getReconnectCredentials();
     if (!creds || !creds.roomCode || (!creds.playerToken && creds.role !== 'DISPLAY')) {
       return;
     }
+    const delayMs = computeBackoffDelayMs(overrideMs);
     App.reconnectTimer = setTimeout(() => {
+      if (App.manualExit || App.isBackgrounded || document.visibilityState === 'hidden') {
+        return;
+      }
       const latest = getReconnectCredentials();
-      if (!App.manualExit && latest && latest.roomCode && (latest.playerToken || latest.role === 'DISPLAY')) {
+      if (latest && latest.roomCode && (latest.playerToken || latest.role === 'DISPLAY')) {
         connectAndEnter('RECONNECT', latest);
       }
     }, delayMs);
   }
 
   function forceReconnectNow() {
-    if (App.manualExit) return;
+    if (App.manualExit || App.isBackgrounded || document.visibilityState === 'hidden') return;
     const creds = getReconnectCredentials();
     if (!creds || !creds.roomCode || (!creds.playerToken && creds.role !== 'DISPLAY')) {
       return;
@@ -323,6 +343,10 @@
   function connectAndEnter(mode, params) {
     Sound.unlock();
     App.manualExit = false;
+    App.isBackgrounded = false;
+    if (mode === 'JOIN') {
+      App.reconnectAttempt = 0;
+    }
     App.reconnecting = (mode === 'RECONNECT');
     clearTimeout(App.reconnectTimer);
     App.reconnectTimer = null;
@@ -345,7 +369,7 @@
     App.connectTimeoutTimer = setTimeout(() => {
       if (App.ws === ws && ws.readyState === WebSocket.CONNECTING) {
         try { ws.close(); } catch (_) {}
-        scheduleReconnect(500);
+        scheduleReconnect();
       }
     }, 4500);
 
@@ -354,8 +378,9 @@
       clearTimeout(App.connectTimeoutTimer);
       App.connectTimeoutTimer = null;
       App.reconnecting = false;
+      App.reconnectAttempt = 0;
       App.lastRxAt = Date.now();
-      setConnIndicator(true);
+      setConnIndicator('online');
       if (mode === 'RECONNECT') {
         sendWs('RECONNECT', {
           roomCode: params.roomCode,
@@ -391,7 +416,7 @@
       clearTimeout(App.connectTimeoutTimer);
       App.connectTimeoutTimer = null;
       if (Date.now() - App.lastHttpOkAt > 3000) {
-        setConnIndicator(false);
+        setConnIndicator(App.isBackgrounded ? 'away' : 'offline');
       }
       stopPingLoop();
       if (ev && ev.code === 4001) {
@@ -403,8 +428,8 @@
         switchScreen('entry');
         return;
       }
-      if (!App.manualExit) {
-        scheduleReconnect(900);
+      if (!App.manualExit && !App.isBackgrounded && document.visibilityState !== 'hidden') {
+        scheduleReconnect();
       }
     };
   }
@@ -519,13 +544,15 @@
   }
 
   async function pullHttpSyncOnce() {
-    if (App.manualExit || !App.roomCode || App.httpSyncInFlight) {
+    if (App.manualExit || App.isBackgrounded || document.visibilityState === 'hidden' || !App.roomCode || App.httpSyncInFlight) {
       return;
     }
     if (App.role !== 'DISPLAY' && !App.playerToken) {
       return;
     }
     App.httpSyncInFlight = true;
+    const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    App.httpSyncAbort = abortCtrl;
     try {
       const headers = {};
       if (App.playerToken) {
@@ -534,17 +561,27 @@
       const url = `/api/rooms/${encodeURIComponent(App.roomCode)}/sync`
         + `?sinceSeq=${encodeURIComponent(App.lastSnapshotSeq)}`
         + `&role=${encodeURIComponent(App.role || 'PLAYER')}`;
-      const res = await fetch(url, { headers, cache: 'no-store' });
+      const res = await fetch(url, {
+        headers,
+        cache: 'no-store',
+        signal: abortCtrl ? abortCtrl.signal : undefined
+      });
+      if (App.isBackgrounded || document.visibilityState === 'hidden') {
+        return;
+      }
       if (res.status === 204) {
         App.lastHttpOkAt = Date.now();
-        setConnIndicator(true);
+        setConnIndicator('online');
         return;
       }
       if (res.status === 200) {
         const env = await res.json();
+        if (App.isBackgrounded || document.visibilityState === 'hidden') {
+          return;
+        }
         App.lastRxAt = Date.now();
         App.lastHttpOkAt = Date.now();
-        setConnIndicator(true);
+        setConnIndicator('online');
         handleServerEnvelope(env);
         return;
       }
@@ -554,25 +591,32 @@
           handleServerEnvelope({ type: 'ERROR', payload: errBody });
         }
       }
-    } catch (_) {
-      if (!App.ws || App.ws.readyState !== WebSocket.OPEN) {
-        setConnIndicator(false);
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return;
+      }
+      if (!App.isBackgrounded && (!App.ws || App.ws.readyState !== WebSocket.OPEN)) {
+        setConnIndicator('offline');
       }
     } finally {
+      if (App.httpSyncAbort === abortCtrl) {
+        App.httpSyncAbort = null;
+      }
       App.httpSyncInFlight = false;
     }
   }
 
   function startHttpSyncLoop() {
     stopHttpSyncLoop();
+    if (App.manualExit || App.isBackgrounded || document.visibilityState === 'hidden' || !App.roomCode) {
+      return;
+    }
     const tick = async () => {
-      if (App.manualExit || !App.roomCode) {
+      if (App.manualExit || App.isBackgrounded || document.visibilityState === 'hidden' || !App.roomCode) {
         return;
       }
-      if (document.visibilityState !== 'hidden') {
-        await pullHttpSyncOnce();
-      }
-      if (!App.manualExit && App.roomCode) {
+      await pullHttpSyncOnce();
+      if (!App.manualExit && !App.isBackgrounded && document.visibilityState !== 'hidden' && App.roomCode) {
         const status = App.snapshot ? App.snapshot.roomStatus : 'LOBBY';
         const delay = (status === 'IN_GAME' || status === 'PENALTY_WINDOW') ? 500 : 850;
         App.httpSyncTimer = setTimeout(tick, delay);
@@ -586,22 +630,107 @@
       clearTimeout(App.httpSyncTimer);
       App.httpSyncTimer = null;
     }
+    if (App.httpSyncAbort) {
+      try { App.httpSyncAbort.abort(); } catch (_) {}
+      App.httpSyncAbort = null;
+    }
     App.httpSyncInFlight = false;
   }
 
-  function recoverConnectionOnWake() {
+  function enterBackgroundAway() {
+    if (App.isBackgrounded) return;
+    App.isBackgrounded = true;
+
+    // 重置可能卡住的长按动画与后台耗电定时器
+    App.blindHoldStartPerf = null;
+    App.cupHoldStartPerf = null;
+    cancelAnimationFrame(App.blindAnimFrame);
+    cancelAnimationFrame(App.cupAnimFrame);
+    App.stageDomSig = '';
+
+    clearTimeout(App.reconnectTimer);
+    App.reconnectTimer = null;
+    clearTimeout(App.connectTimeoutTimer);
+    App.connectTimeoutTimer = null;
+    clearTimeout(App.wakeProbeTimer);
+    App.wakeProbeTimer = null;
+    stopPingLoop();
+    stopHttpSyncLoop();
+    stopBombHeartbeat();
+    clearInterval(App.countdownTimer);
+    clearInterval(App.pwCountdownTimer);
+    clearInterval(App.qvCountdownTimer);
+
+    if (App.manualExit || !App.roomCode) {
+      return;
+    }
+
+    setConnIndicator('away');
+
+    if (App.ws) {
+      const sock = App.ws;
+      App.ws = null;
+      sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
+      if (sock.readyState === WebSocket.OPEN) {
+        try {
+          sock.send(JSON.stringify({
+            type: 'AWAY',
+            reqId: genReqId(),
+            clientTime: Date.now(),
+            payload: {}
+          }));
+        } catch (_) {}
+        try { sock.close(1000, 'AWAY'); } catch (_) {}
+        return;
+      }
+      try { sock.close(); } catch (_) {}
+    }
+
+    if (App.role === 'PLAYER' && App.playerToken) {
+      try {
+        fetch(`/api/rooms/${encodeURIComponent(App.roomCode)}/away`, {
+          method: 'POST',
+          headers: { 'X-Player-Token': App.playerToken },
+          keepalive: true
+        }).catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  async function resumeFromBackground() {
     if (App.manualExit || document.visibilityState === 'hidden') {
       return;
     }
+    const wasBackgrounded = App.isBackgrounded;
+    App.isBackgrounded = false;
+
     const creds = getReconnectCredentials();
-    if (!creds || !creds.roomCode) {
+    if (!creds || !creds.roomCode || (!creds.playerToken && creds.role !== 'DISPLAY')) {
       return;
     }
+    if (!App.roomCode) {
+      App.roomCode = creds.roomCode;
+      App.role = creds.role || 'PLAYER';
+      App.playerToken = creds.playerToken || null;
+      App.nickname = creds.nickname || App.nickname;
+    }
+
+    // 1. 回来时先发一次 HTTP /sync 差量拉取最新快照，秒级恢复画面，随后再重连 WebSocket
+    if (wasBackgrounded || !App.ws || App.ws.readyState !== WebSocket.OPEN) {
+      App.reconnectAttempt = 0;
+      await pullHttpSyncOnce();
+      if (App.manualExit || App.isBackgrounded || document.visibilityState === 'hidden' || !App.roomCode) {
+        return;
+      }
+      startHttpSyncLoop();
+      if (!App.ws || (App.ws.readyState !== WebSocket.OPEN && App.ws.readyState !== WebSocket.CONNECTING)) {
+        forceReconnectNow();
+      }
+      return;
+    }
+
+    // 2. 页面原本就在前台（如 focus / online 事件）且 WS 看似存活：探测连通性
     pullHttpSyncOnce();
-    if (!App.ws || App.ws.readyState !== WebSocket.OPEN) {
-      forceReconnectNow();
-      return;
-    }
     const rxBefore = App.lastRxAt;
     try {
       App.ws.send(JSON.stringify({
@@ -610,21 +739,29 @@
         clientTime: Date.now(),
         payload: {}
       }));
-      sendWs('SYNC', {});
     } catch (_) {
       forceReconnectNow();
       return;
     }
     clearTimeout(App.wakeProbeTimer);
     App.wakeProbeTimer = setTimeout(() => {
-      if (!App.manualExit && App.lastRxAt === rxBefore) {
+      if (!App.manualExit && !App.isBackgrounded && App.lastRxAt === rxBefore) {
         forceReconnectNow();
       }
     }, 1800);
   }
 
-  function setConnIndicator(online) {
-    document.getElementById('conn-dot').className = 'status-dot ' + (online ? 'online' : 'offline');
+  function handleVisibilityChange() {
+    if (document.visibilityState === 'hidden') {
+      enterBackgroundAway();
+    } else {
+      resumeFromBackground();
+    }
+  }
+
+  function setConnIndicator(state) {
+    const mode = state === 'away' ? 'away' : (state ? 'online' : 'offline');
+    document.getElementById('conn-dot').className = 'status-dot ' + mode;
   }
 
   function handleServerEnvelope(env) {
@@ -661,13 +798,16 @@
       }
       case 'JOIN_ACK': {
         const p = env.payload;
+        const isSameRoom = App.roomCode === p.roomCode;
         App.roomCode = p.roomCode;
         App.role = p.role;
         App.playerId = p.playerId;
         if (p.playerToken) App.playerToken = p.playerToken;
         App.nickname = p.nickname || App.nickname;
         App.isHost = !!p.host;
-        App.lastSnapshotSeq = 0;
+        if (!isSameRoom) {
+          App.lastSnapshotSeq = 0;
+        }
         document.body.classList.toggle('display-mode', App.role === 'DISPLAY');
         saveSession();
         fetchRoomLanInfo(App.roomCode);
@@ -767,6 +907,12 @@
     }
   }
 
+  function playerPresenceOf(p) {
+    if (!p) return 'ONLINE';
+    if (p.presence) return p.presence;
+    return p.online ? 'ONLINE' : 'OFFLINE';
+  }
+
   function renderRoomSnapshot(snap) {
     if (snap.availableGames && snap.availableGames.length) {
       App.availableGamesCache = snap.availableGames;
@@ -779,30 +925,38 @@
     }
 
     const players = snap.players || [];
-    const onlineCount = players.filter((p) => p.online).length;
-    document.getElementById('seat-count-label').textContent = `在座成员 · ${onlineCount} 人在线`;
+    const seatedCount = players.filter((p) => p.online).length;
+    const activeOnlineCount = players.filter((p) => playerPresenceOf(p) === 'ONLINE').length;
+    const awayCount = players.filter((p) => playerPresenceOf(p) === 'AWAY').length;
+    document.getElementById('seat-count-label').textContent = awayCount > 0
+      ? `在座成员 · ${activeOnlineCount} 人在线 · ${awayCount} 人暂离`
+      : `在座成员 · ${activeOnlineCount} 人在线`;
 
     const strip = document.getElementById('players-strip');
     strip.innerHTML = '';
     players.forEach((p) => {
+      const presence = playerPresenceOf(p);
       const chip = document.createElement('div');
       chip.className = 'avatar-chip'
         + (p.playerId === snap.selfPlayerId ? ' self' : '')
-        + (!p.online ? ' offline' : '');
+        + (presence === 'AWAY' ? ' away' : (presence === 'OFFLINE' ? ' offline' : ''));
 
       const color = avatarColorFor(p.seatNumber);
       const hostBadge = p.host ? `<span class="host-tag">房主</span>` : '';
       const cardBadge = p.itemCount > 0 ? `<span class="card-count-tag">${p.itemCount}卡</span>` : '';
-      const offlineNote = p.online ? '' : ' (离线)';
+      const presenceBadge = presence === 'AWAY'
+        ? `<span class="presence-tag away">暂离</span>`
+        : (presence === 'OFFLINE' ? `<span class="presence-tag offline">离线</span>` : '');
 
       chip.innerHTML = `
         <span class="avatar-circle" style="background:${color};">${escapeHtml(initialOf(p.nickname))}</span>
-        <span>${escapeHtml(p.nickname)}${offlineNote}</span>
+        <span>${escapeHtml(p.nickname)}</span>
+        ${presenceBadge}
         ${cardBadge}
         ${hostBadge}
       `;
 
-      if (snap.selfIsHost && p.playerId !== snap.selfPlayerId && !p.online) {
+      if (snap.selfIsHost && p.playerId !== snap.selfPlayerId && presence !== 'ONLINE') {
         const kick = document.createElement('button');
         kick.className = 'chip-kick-btn';
         kick.type = 'button';
@@ -844,7 +998,7 @@
       document.body.classList.remove('bomb-danger-mode');
       stopBombHeartbeat();
       App.stageDomSig = '';
-      renderLobby(snap, onlineCount);
+      renderLobby(snap, seatedCount, activeOnlineCount, awayCount);
     } else {
       renderStage(snap, players);
     }
@@ -1099,7 +1253,7 @@
     openSheet('modal-picker');
   }
 
-  function renderLobby(snap, onlineCount) {
+  function renderLobby(snap, onlineCount, activeOnlineCount = onlineCount, awayCount = 0) {
     const displayHero = document.getElementById('display-lobby-hero');
     if (displayHero) {
       const isDisplay = snap.viewerRole === 'DISPLAY';
@@ -1112,8 +1266,11 @@
         }
         const activePack = packNameOf(snap.playlist && snap.playlist.promptPack);
         const lanText = (App.lanUrls && App.lanUrls.length) ? App.lanUrls[0] : `${location.origin}/r/${snap.roomCode}`;
+        const seatMetaText = awayCount > 0
+          ? `在线 ${activeOnlineCount} 人 · 暂离 ${awayCount} 人`
+          : `在线 ${activeOnlineCount} 人`;
         document.getElementById('display-hero-meta').innerHTML = `
-          <span class="effect-chip">在线 ${onlineCount} 人</span>
+          <span class="effect-chip">${seatMetaText}</span>
           <span class="effect-chip">题包：${escapeHtml(activePack)}</span>
           <span class="effect-chip">${escapeHtml(lanText)}</span>
         `;
@@ -1331,7 +1488,7 @@
       case 'greedy_cup':
         stopBombHeartbeat();
         document.body.classList.remove('bomb-danger-mode');
-        renderGreedyCup(canvas, snap);
+        renderGreedyCup(canvas, snap, players);
         break;
       case 'bomb_pass':
         renderBombPass(canvas, snap, players);
@@ -1344,7 +1501,7 @@
       case 'high_low':
         stopBombHeartbeat();
         document.body.classList.remove('bomb-danger-mode');
-        renderHighLow(canvas, snap);
+        renderHighLow(canvas, snap, players);
         break;
       case 'team_sync':
         stopBombHeartbeat();
@@ -1391,7 +1548,7 @@
     `;
   }
 
-  function renderHighLow(canvas, snap) {
+  function renderHighLow(canvas, snap, players) {
     const v = snap.gameView;
     if (!v) return;
 
@@ -1468,9 +1625,12 @@
     const canLower = curRank > minR;
 
     if (snap.viewerRole === 'DISPLAY' || !v.isMyTurn) {
+      const turnPlayerObj = (players || []).find((p) => p.playerId === v.currentTurnPlayerId);
+      const turnAway = turnPlayerObj && playerPresenceOf(turnPlayerObj) !== 'ONLINE';
+      const awayHint = turnAway ? `<span class="presence-tag away" style="margin-left:4px;">暂离 · 超时自动跳过</span>` : '';
       actionHtml = `
         <div style="font-size:17px;font-weight:600;margin-top:6px;">
-          等待 <span style="color:var(--ios-blue);">${escapeHtml(v.currentTurnNickname)}</span> 猜大小
+          等待 <span style="color:var(--ios-blue);">${escapeHtml(v.currentTurnNickname)}</span>${awayHint} 猜大小
           <span id="hl-cd" class="caption-muted"></span>
         </div>
       `;
@@ -1888,7 +2048,7 @@
   }
 
   // --- 游戏 B：贪心倒酒杯 ---
-  function renderGreedyCup(canvas, snap) {
+  function renderGreedyCup(canvas, snap, players) {
     const v = snap.gameView;
     if (!v) return;
 
@@ -1936,10 +2096,13 @@
 
     let actionArea = '';
     if (snap.viewerRole === 'DISPLAY' || !v.isMyTurn) {
+      const turnPlayerObj = (players || []).find((p) => p.playerId === v.currentTurnPlayerId);
+      const turnAway = turnPlayerObj && playerPresenceOf(turnPlayerObj) !== 'ONLINE';
+      const awayHint = turnAway ? `<span class="presence-tag away" style="margin-left:4px;">暂离 · 超时自动跳过</span>` : '';
       const stateTxt = v.pouring ? '正在往杯里倒酒...' : '准备倒酒';
       actionArea = `
         <div style="font-size:17px;font-weight:600;margin-top:4px;">
-          ${escapeHtml(v.currentTurnNickname)} ${stateTxt}
+          ${escapeHtml(v.currentTurnNickname)}${awayHint} ${stateTxt}
           <span id="cup-cd" class="caption-muted"></span>
         </div>
       `;
@@ -2076,7 +2239,9 @@
     document.body.classList.toggle('bomb-danger-mode', holding);
     startBombHeartbeat(v.tempoLevel || 1, holding);
 
-    const sig = `bomb-${snap.roundNumber}-${v.holderPlayerId}-${holding}`;
+    const holderObj = (players || []).find((p) => p.playerId === v.holderPlayerId);
+    const holderAway = !!(holderObj && playerPresenceOf(holderObj) !== 'ONLINE');
+    const sig = `bomb-${snap.roundNumber}-${v.holderPlayerId}-${holding}-${holderAway}`;
     if (App.stageDomSig === sig) {
       const cnt = document.getElementById('bomb-pass-count');
       if (cnt) cnt.textContent = `已传递 ${v.passCount} 次`;
@@ -2109,8 +2274,8 @@
         sendWs('GAME_ACTION', { actionType: 'PASS_BOMB' });
       };
     } else {
-      const holderObj = (players || []).find((p) => p.playerId === v.holderPlayerId);
       const color = avatarColorFor(holderObj ? holderObj.seatNumber : 1);
+      const awayHint = holderAway ? ` <span class="presence-tag away">暂离 · 超时自动传出</span>` : '';
       canvas.innerHTML = `
         <div class="radar-stage">
           <div class="radar-ring"></div>
@@ -2120,7 +2285,7 @@
         <div class="caption-muted">本局题目</div>
         <div class="bomb-topic-title">${escapeHtml(v.topic)}</div>
         <div style="font-size:18px;font-weight:600;margin-bottom:6px;">
-          当前在 <span style="color:var(--ios-red);">${escapeHtml(v.holderNickname)}</span> 手中
+          当前在 <span style="color:var(--ios-red);">${escapeHtml(v.holderNickname)}</span>${awayHint} 手中
         </div>
         <p id="bomb-pass-count" class="caption-muted">已传递 ${v.passCount} 次</p>
       `;
@@ -2169,7 +2334,7 @@
     }
 
     const votedCount = (v.votedPlayerIds || []).length;
-    const totalCount = snap.viewerRole === 'DISPLAY' ? v.totalPlayers : (v.candidates || []).length;
+    const totalCount = v.requiredVoters || (snap.viewerRole === 'DISPLAY' ? v.totalPlayers : (v.candidates || []).length);
 
     if (snap.viewerRole === 'DISPLAY') {
       canvas.innerHTML = `
@@ -2996,10 +3161,10 @@
       };
     });
 
-    document.addEventListener('visibilitychange', recoverConnectionOnWake);
-    window.addEventListener('pageshow', recoverConnectionOnWake);
-    window.addEventListener('focus', recoverConnectionOnWake);
-    window.addEventListener('online', recoverConnectionOnWake);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', resumeFromBackground);
+    window.addEventListener('focus', resumeFromBackground);
+    window.addEventListener('online', resumeFromBackground);
 
     if (urlRoom && urlRole === 'DISPLAY') {
       connectAndEnter('JOIN', { roomCode: urlRoom.trim(), nickname: 'DISPLAY', role: 'DISPLAY' });

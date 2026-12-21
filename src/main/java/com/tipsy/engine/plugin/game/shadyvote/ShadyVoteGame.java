@@ -17,8 +17,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 @GameMeta(
@@ -73,8 +75,12 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
     @Override
     public GameStepResult<State> onStart(GameContext ctx, List<PlayerRef> players, Instant now) {
         Map<String, String> candidates = new LinkedHashMap<>();
+        Set<String> inactive = new LinkedHashSet<>();
         for (PlayerRef p : players) {
             candidates.put(p.playerId(), p.nickname());
+            if (!p.activelyOnline()) {
+                inactive.add(p.playerId());
+            }
         }
         var prompt = ctx.drawPrompt("SHADY_VOTE", QUESTIONS);
         String question = prompt.customSubmitted() ? "【匿名投稿】" + prompt.text() : prompt.text();
@@ -94,7 +100,8 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 candidates,
                 Map.of(),
                 List.of(),
-                List.of()
+                List.of(),
+                inactive
         );
         return GameStepResult.running(state, deadline);
     }
@@ -122,6 +129,8 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
 
         Map<String, String> nextBallots = new LinkedHashMap<>(state.ballots());
         nextBallots.put(voterId, targetId);
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(voterId);
 
         State updated = new State(
                 Phase.VOTING,
@@ -131,11 +140,12 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 state.activePlayers(),
                 nextBallots,
                 List.of(),
-                List.of()
+                List.of(),
+                nextInactive
         );
 
-        if (nextBallots.size() >= state.activePlayers().size()) {
-            return settleVotes(updated);
+        if (hasAllRequiredVotes(updated)) {
+            return settleVotes(updated, false);
         }
         return GameStepResult.running(updated, Instant.ofEpochMilli(state.deadlineMs()));
     }
@@ -146,9 +156,43 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
             return GameStepResult.unchanged(state);
         }
         if (now.toEpochMilli() >= state.deadlineMs()) {
-            return settleVotes(state);
+            return settleVotes(state, true);
         }
         return new GameStepResult<>(state, false, false, null, List.of(), null, Instant.ofEpochMilli(state.deadlineMs()));
+    }
+
+    @Override
+    public GameStepResult<State> onPlayerPresenceChanged(
+            State state,
+            GameContext ctx,
+            String playerId,
+            boolean activelyOnline,
+            Instant now
+    ) {
+        if (state.phase() != Phase.VOTING || !state.activePlayers().containsKey(playerId)) {
+            return GameStepResult.unchanged(state);
+        }
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        boolean changed = activelyOnline ? nextInactive.remove(playerId) : nextInactive.add(playerId);
+        if (!changed) {
+            return GameStepResult.unchanged(state);
+        }
+        State updated = new State(
+                Phase.VOTING,
+                state.question(),
+                state.mode(),
+                state.deadlineMs(),
+                state.activePlayers(),
+                state.ballots(),
+                List.of(),
+                List.of(),
+                nextInactive
+        );
+        // 投票类游戏：AWAY 暂离玩家不计入阻塞应投人数，前台在场玩家全部投完即刻开票
+        if (!activelyOnline && hasAllRequiredVotes(updated)) {
+            return settleVotes(updated, false);
+        }
+        return GameStepResult.running(updated, Instant.ofEpochMilli(state.deadlineMs()));
     }
 
     @Override
@@ -158,6 +202,8 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
         }
         Map<String, String> remaining = new LinkedHashMap<>(state.activePlayers());
         remaining.remove(playerId);
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(playerId);
 
         Map<String, String> cleanedBallots = new LinkedHashMap<>();
         state.ballots().forEach((voter, target) -> {
@@ -167,7 +213,7 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
         });
 
         if (remaining.size() < 2) {
-            State ended = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), remaining, cleanedBallots, List.of(), List.of());
+            State ended = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), remaining, cleanedBallots, List.of(), List.of(), nextInactive);
             return GameStepResult.finish(ended, "人数不足，本局盲投取消", List.of());
         }
 
@@ -179,10 +225,11 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 remaining,
                 cleanedBallots,
                 List.of(),
-                List.of()
+                List.of(),
+                nextInactive
         );
-        if (cleanedBallots.size() >= remaining.size()) {
-            return settleVotes(updated);
+        if (cleanedBallots.size() >= remaining.size() || hasAllRequiredVotes(updated)) {
+            return settleVotes(updated, false);
         }
         return GameStepResult.running(updated, Instant.ofEpochMilli(state.deadlineMs()));
     }
@@ -206,7 +253,8 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 List.copyOf(state.ballots().keySet()),
                 myTarget,
                 state.phase() == Phase.FINISHED ? state.tallies() : List.of(),
-                state.phase() == Phase.FINISHED ? state.loserPlayerIds() : List.of()
+                state.phase() == Phase.FINISHED ? state.loserPlayerIds() : List.of(),
+                requiredVoterCount(state)
         );
     }
 
@@ -218,14 +266,27 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 state.mode().name(),
                 state.mode().title(),
                 state.deadlineMs(),
-                state.activePlayers().size(),
+                requiredVoterCount(state),
                 List.copyOf(state.ballots().keySet()),
                 state.phase() == Phase.FINISHED ? state.tallies() : List.of(),
                 state.phase() == Phase.FINISHED ? state.loserPlayerIds() : List.of()
         );
     }
 
-    private GameStepResult<State> settleVotes(State state) {
+    private static boolean hasAllRequiredVotes(State state) {
+        return !state.ballots().isEmpty()
+                && state.activePlayers().keySet().stream()
+                        .allMatch(pid -> state.ballots().containsKey(pid) || state.inactivePlayerIds().contains(pid));
+    }
+
+    private static int requiredVoterCount(State state) {
+        int count = (int) state.activePlayers().keySet().stream()
+                .filter(pid -> !state.inactivePlayerIds().contains(pid) || state.ballots().containsKey(pid))
+                .count();
+        return Math.max(1, count);
+    }
+
+    private GameStepResult<State> settleVotes(State state, boolean deadlineExpired) {
         Map<String, Integer> countMap = new LinkedHashMap<>();
         state.activePlayers().keySet().forEach(pid -> countMap.put(pid, 0));
         for (String target : state.ballots().values()) {
@@ -247,7 +308,7 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 loserNames.add(p.getValue());
                 penalties.add(DrinkPenaltyEvent.fromGame(GAME_ID, p.getKey(), null, 0.5, "全员装死未投票，集体自罚半杯"));
             }
-            State finished = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), state.activePlayers(), state.ballots(), tallies, loserIds);
+            State finished = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), state.activePlayers(), state.ballots(), tallies, loserIds, state.inactivePlayerIds());
             return GameStepResult.finish(finished, "全员弃权！集体罚半杯！", penalties);
         }
 
@@ -267,10 +328,10 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 }
             }
             String summary = "最高票：" + String.join("、", loserNames);
-            State finished = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), state.activePlayers(), state.ballots(), tallies, loserIds);
+            State finished = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), state.activePlayers(), state.ballots(), tallies, loserIds, state.inactivePlayerIds());
             return GameStepResult.finish(finished, summary, penalties);
         } else {
-            // MINORITY 模式：投给了“有人得票但票数最少选项”的投票者 + 未投票逃兵受罚
+            // MINORITY 模式：投给了“有人得票但票数最少选项”的投票者 + 倒计时耗尽仍未投票的在场逃兵受罚（暂离提前开票者不误判弃权）
             int minNonZeroVotes = tallies.stream()
                     .mapToInt(TallyRow::votes)
                     .filter(v -> v > 0)
@@ -284,9 +345,11 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
                 String nick = p.getValue();
                 String votedTarget = state.ballots().get(pid);
                 if (votedTarget == null) {
-                    loserIds.add(pid);
-                    loserNames.add(nick);
-                    penalties.add(DrinkPenaltyEvent.fromGame(GAME_ID, pid, null, 1.0, "投票超时弃权"));
+                    if (deadlineExpired || !state.inactivePlayerIds().contains(pid)) {
+                        loserIds.add(pid);
+                        loserNames.add(nick);
+                        penalties.add(DrinkPenaltyEvent.fromGame(GAME_ID, pid, null, 1.0, "投票超时弃权"));
+                    }
                 } else if (minNonZeroVotes < maxVotes && countMap.getOrDefault(votedTarget, 0) == minNonZeroVotes) {
                     loserIds.add(pid);
                     loserNames.add(nick);
@@ -314,7 +377,7 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
             } else {
                 summary = "少数派：" + String.join("、", loserNames);
             }
-            State finished = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), state.activePlayers(), state.ballots(), tallies, loserIds);
+            State finished = new State(Phase.FINISHED, state.question(), state.mode(), state.deadlineMs(), state.activePlayers(), state.ballots(), tallies, loserIds, state.inactivePlayerIds());
             return GameStepResult.finish(finished, summary, penalties);
         }
     }
@@ -353,13 +416,28 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
             Map<String, String> activePlayers,
             Map<String, String> ballots,
             List<TallyRow> tallies,
-            List<String> loserPlayerIds
+            List<String> loserPlayerIds,
+            Set<String> inactivePlayerIds
     ) {
+        public State(
+                Phase phase,
+                String question,
+                VoteMode mode,
+                long deadlineMs,
+                Map<String, String> activePlayers,
+                Map<String, String> ballots,
+                List<TallyRow> tallies,
+                List<String> loserPlayerIds
+        ) {
+            this(phase, question, mode, deadlineMs, activePlayers, ballots, tallies, loserPlayerIds, Set.of());
+        }
+
         public State {
             activePlayers = Map.copyOf(activePlayers);
             ballots = Map.copyOf(ballots);
             tallies = List.copyOf(tallies);
             loserPlayerIds = List.copyOf(loserPlayerIds);
+            inactivePlayerIds = inactivePlayerIds == null ? Set.of() : Set.copyOf(inactivePlayerIds);
         }
     }
 
@@ -373,7 +451,8 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
             List<String> votedPlayerIds,
             String myVotedTargetId,
             List<TallyRow> tallies,
-            List<String> loserPlayerIds
+            List<String> loserPlayerIds,
+            int requiredVoters
     ) {
     }
 

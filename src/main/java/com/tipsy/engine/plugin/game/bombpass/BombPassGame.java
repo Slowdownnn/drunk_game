@@ -16,8 +16,10 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 @GameMeta(
@@ -35,6 +37,7 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
     public static final long MIN_FUSE_MS = 14_000L;
     public static final long MAX_FUSE_EXTRA_MS = 14_000L;
     public static final long PASS_COOLDOWN_MS = 600L;
+    public static final long AWAY_HOLD_SKIP_MS = 20_000L;
 
     private static final List<String> TOPICS = List.of(
             "说出一种烧烤摊必点的菜",
@@ -78,16 +81,23 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
     @Override
     public GameStepResult<State> onStart(GameContext ctx, List<PlayerRef> players, Instant now) {
         Map<String, String> active = new LinkedHashMap<>();
+        Set<String> inactive = new LinkedHashSet<>();
         for (PlayerRef p : players) {
             active.put(p.playerId(), p.nickname());
+            if (!p.activelyOnline()) {
+                inactive.add(p.playerId());
+            }
         }
         List<String> ids = new ArrayList<>(active.keySet());
-        String firstHolder = ids.get(ctx.random().nextInt(ids.size()));
+        List<String> onlineIds = ids.stream().filter(id -> !inactive.contains(id)).toList();
+        List<String> pickPool = onlineIds.isEmpty() ? ids : onlineIds;
+        String firstHolder = pickPool.get(ctx.random().nextInt(pickPool.size()));
         var prompt = ctx.drawPrompt("BOMB_PASS", TOPICS);
         String topic = prompt.customSubmitted() ? "【匿名投稿】" + prompt.text() : prompt.text();
         long fuseMs = MIN_FUSE_MS + ctx.random().nextLong(MAX_FUSE_EXTRA_MS + 1);
         long startMs = now.toEpochMilli();
         long explodeAtMs = startMs + fuseMs;
+        boolean holderAway = inactive.contains(firstHolder);
 
         State state = new State(
                 Phase.TICKING,
@@ -100,7 +110,10 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
                 explodeAtMs,
                 startMs + PASS_COOLDOWN_MS,
                 1,
-                null
+                null,
+                inactive,
+                holderAway ? startMs + AWAY_HOLD_SKIP_MS : 0L,
+                holderAway
         );
         return GameStepResult.running(state, nextWakeup(state, startMs));
     }
@@ -124,6 +137,9 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
             throw new TipsyException(ErrorCode.INVALID_GAME_ACTION, "先大声喊出答案再甩炸弹！");
         }
 
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(action.playerId());
+
         List<String> candidates = state.activePlayers().keySet().stream()
                 .filter(id -> !id.equals(state.holderPlayerId()))
                 .toList();
@@ -131,10 +147,12 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
             return explode(state);
         }
 
+        // 优先传给前台在线玩家，避免炸弹甩给切后台暂离的人导致整桌空等
+        List<String> onlineCandidates = candidates.stream().filter(id -> !nextInactive.contains(id)).toList();
+        List<String> preferred = onlineCandidates.isEmpty() ? candidates : onlineCandidates;
         // 3人及以上时尽量避免立刻回弹给刚传过来的人，增加全场参与感
-        List<String> preferred = candidates;
-        if (candidates.size() > 1 && state.previousHolderId() != null) {
-            List<String> nonPrev = candidates.stream()
+        if (preferred.size() > 1 && state.previousHolderId() != null) {
+            List<String> nonPrev = preferred.stream()
                     .filter(id -> !id.equals(state.previousHolderId()))
                     .toList();
             if (!nonPrev.isEmpty() && ctx.random().nextInt(100) < 75) {
@@ -143,6 +161,7 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
         }
         String nextHolder = preferred.get(ctx.random().nextInt(preferred.size()));
         int tempo = computeTempoLevel(state.startedAtMs(), state.explodeAtMs(), nowMs);
+        boolean nextAway = nextInactive.contains(nextHolder);
 
         State updated = new State(
                 Phase.TICKING,
@@ -155,7 +174,10 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
                 state.explodeAtMs(),
                 nowMs + PASS_COOLDOWN_MS,
                 tempo,
-                null
+                null,
+                nextInactive,
+                nextAway ? nowMs + AWAY_HOLD_SKIP_MS : 0L,
+                nextAway
         );
         return GameStepResult.running(updated, nextWakeup(updated, nowMs));
     }
@@ -168,6 +190,46 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
         long nowMs = now.toEpochMilli();
         if (nowMs >= state.explodeAtMs()) {
             return explode(state);
+        }
+        // 持弹玩家暂离满 20 秒且引信尚未燃尽：自动将炸弹传给其他在线玩家，不卡桌
+        if (state.awaySkipAtMs() > 0L
+                && nowMs >= state.awaySkipAtMs()
+                && state.inactivePlayerIds().contains(state.holderPlayerId())) {
+            List<String> candidates = state.activePlayers().keySet().stream()
+                    .filter(id -> !id.equals(state.holderPlayerId()))
+                    .toList();
+            if (!candidates.isEmpty()) {
+                List<String> onlineCandidates = candidates.stream()
+                        .filter(id -> !state.inactivePlayerIds().contains(id))
+                        .toList();
+                List<String> pool = onlineCandidates.isEmpty() ? candidates : onlineCandidates;
+                String nextHolder = pool.get(ctx.random().nextInt(pool.size()));
+                boolean nextAway = state.inactivePlayerIds().contains(nextHolder);
+                int newTempo = computeTempoLevel(state.startedAtMs(), state.explodeAtMs(), nowMs);
+                String oldNick = state.activePlayers().getOrDefault(state.holderPlayerId(), "持弹玩家");
+                String nextNick = state.activePlayers().getOrDefault(nextHolder, "下家");
+                State autoPassed = new State(
+                        Phase.TICKING,
+                        state.topic(),
+                        state.activePlayers(),
+                        nextHolder,
+                        state.holderPlayerId(),
+                        state.passCount() + 1,
+                        state.startedAtMs(),
+                        state.explodeAtMs(),
+                        nowMs + PASS_COOLDOWN_MS,
+                        newTempo,
+                        null,
+                        state.inactivePlayerIds(),
+                        nextAway ? nowMs + AWAY_HOLD_SKIP_MS : 0L,
+                        nextAway
+                );
+                return GameStepResult.runningWithToast(
+                        autoPassed,
+                        oldNick + " 暂离超过 20 秒，炸弹已自动传给 " + nextNick,
+                        nextWakeup(autoPassed, nowMs)
+                );
+            }
         }
         int newTempo = computeTempoLevel(state.startedAtMs(), state.explodeAtMs(), nowMs);
         Instant wakeup = nextWakeup(state, nowMs);
@@ -183,11 +245,62 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
                     state.explodeAtMs(),
                     state.canPassAfterMs(),
                     newTempo,
-                    null
+                    null,
+                    state.inactivePlayerIds(),
+                    state.awaySkipAtMs(),
+                    state.holdAwayArmed()
             );
             return GameStepResult.running(faster, wakeup);
         }
         return new GameStepResult<>(state, false, false, null, List.of(), null, wakeup);
+    }
+
+    @Override
+    public GameStepResult<State> onPlayerPresenceChanged(
+            State state,
+            GameContext ctx,
+            String playerId,
+            boolean activelyOnline,
+            Instant now
+    ) {
+        if (state.phase() != Phase.TICKING || !state.activePlayers().containsKey(playerId)) {
+            return GameStepResult.unchanged(state);
+        }
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        boolean changed = activelyOnline ? nextInactive.remove(playerId) : nextInactive.add(playerId);
+        if (!changed) {
+            return GameStepResult.unchanged(state);
+        }
+        long nowMs = now.toEpochMilli();
+        long nextAwaySkip = state.awaySkipAtMs();
+        boolean nextArmed = state.holdAwayArmed();
+        if (playerId.equals(state.holderPlayerId())) {
+            if (!activelyOnline) {
+                if (!state.holdAwayArmed()) {
+                    nextAwaySkip = nowMs + AWAY_HOLD_SKIP_MS;
+                    nextArmed = true;
+                }
+            } else {
+                nextAwaySkip = 0L;
+            }
+        }
+        State updated = new State(
+                state.phase(),
+                state.topic(),
+                state.activePlayers(),
+                state.holderPlayerId(),
+                state.previousHolderId(),
+                state.passCount(),
+                state.startedAtMs(),
+                state.explodeAtMs(),
+                state.canPassAfterMs(),
+                state.tempoLevel(),
+                state.victimPlayerId(),
+                nextInactive,
+                nextAwaySkip,
+                nextArmed
+        );
+        return GameStepResult.running(updated, nextWakeup(updated, nowMs));
     }
 
     @Override
@@ -197,6 +310,8 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
         }
         Map<String, String> remaining = new LinkedHashMap<>(state.activePlayers());
         remaining.remove(playerId);
+        Set<String> nextInactive = new LinkedHashSet<>(state.inactivePlayerIds());
+        nextInactive.remove(playerId);
 
         if (remaining.size() < 2) {
             State safeEnd = new State(
@@ -210,15 +325,21 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
                     state.explodeAtMs(),
                     state.canPassAfterMs(),
                     3,
-                    null
+                    null,
+                    nextInactive,
+                    0L,
+                    false
             );
             return GameStepResult.finish(safeEnd, "人数不足 2 人，炸弹已安全拆除", List.of());
         }
 
         if (playerId.equals(state.holderPlayerId())) {
             List<String> ids = new ArrayList<>(remaining.keySet());
-            String nextHolder = ids.get(ctx.random().nextInt(ids.size()));
+            List<String> onlineIds = ids.stream().filter(id -> !nextInactive.contains(id)).toList();
+            List<String> pool = onlineIds.isEmpty() ? ids : onlineIds;
+            String nextHolder = pool.get(ctx.random().nextInt(pool.size()));
             long nowMs = now.toEpochMilli();
+            boolean nextAway = nextInactive.contains(nextHolder);
             State transferred = new State(
                     Phase.TICKING,
                     state.topic(),
@@ -230,7 +351,10 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
                     state.explodeAtMs(),
                     nowMs + PASS_COOLDOWN_MS,
                     state.tempoLevel(),
-                    null
+                    null,
+                    nextInactive,
+                    nextAway ? nowMs + AWAY_HOLD_SKIP_MS : 0L,
+                    nextAway
             );
             return GameStepResult.runningWithToast(
                     transferred,
@@ -250,7 +374,10 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
                 state.explodeAtMs(),
                 state.canPassAfterMs(),
                 state.tempoLevel(),
-                null
+                null,
+                nextInactive,
+                state.awaySkipAtMs(),
+                state.holdAwayArmed()
         );
         return GameStepResult.running(updated, nextWakeup(updated, now.toEpochMilli()));
     }
@@ -338,6 +465,9 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
         } else if (nowMs < t3) {
             next = Math.min(next, t3);
         }
+        if (state.awaySkipAtMs() > 0L && nowMs < state.awaySkipAtMs()) {
+            next = Math.min(next, state.awaySkipAtMs());
+        }
         return Instant.ofEpochMilli(next);
     }
 
@@ -357,10 +487,32 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
             long explodeAtMs,
             long canPassAfterMs,
             int tempoLevel,
-            String victimPlayerId
+            String victimPlayerId,
+            Set<String> inactivePlayerIds,
+            long awaySkipAtMs,
+            boolean holdAwayArmed
     ) {
+        public State(
+                Phase phase,
+                String topic,
+                Map<String, String> activePlayers,
+                String holderPlayerId,
+                String previousHolderId,
+                int passCount,
+                long startedAtMs,
+                long explodeAtMs,
+                long canPassAfterMs,
+                int tempoLevel,
+                String victimPlayerId
+        ) {
+            this(phase, topic, activePlayers, holderPlayerId, previousHolderId, passCount,
+                    startedAtMs, explodeAtMs, canPassAfterMs, tempoLevel, victimPlayerId,
+                    Set.of(), 0L, false);
+        }
+
         public State {
             activePlayers = Map.copyOf(activePlayers);
+            inactivePlayerIds = inactivePlayerIds == null ? Set.of() : Set.copyOf(inactivePlayerIds);
         }
     }
 

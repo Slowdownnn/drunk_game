@@ -58,6 +58,8 @@ public class RoomActor {
     private static final Logger log = LoggerFactory.getLogger(RoomActor.class);
     public static final int MAX_PLAYERS = 12;
     public static final long DISCONNECT_GRACE_SECONDS = 60;
+    public static final long AWAY_IDLE_GRACE_SECONDS = 300;
+    public static final long AWAY_IN_GAME_GRACE_SECONDS = 180;
     public static final long PENALTY_WINDOW_SECONDS = 6;
     public static final long QUEST_ACCUSE_COOLDOWN_SECONDS = 45;
     public static final long QUEST_VERIFY_SECONDS = 12;
@@ -281,11 +283,14 @@ public class RoomActor {
         }
     }
 
-    /** HTTP 活跃即在线：缓解 WebSocket 在弱网/手机省电下被断开后“页面还在却显示离线”。 */
+    /** HTTP 活跃即在线：缓解 WebSocket 在弱网/手机省电下被断开后“页面还在却显示离线”，同时支持切回前台立即恢复 ONLINE。 */
     private void markHttpPresence(RoomPlayer player, Instant now) {
         if (player.touchHttpPresence(now, HTTP_PRESENCE_TTL)) {
             allDisconnectedSince = null;
-            broadcastSnapshots(null, now);
+            if (playersById.values().stream().noneMatch(RoomPlayer::isHost)) {
+                player.setHost(true);
+            }
+            notifyGamePresenceAndBroadcast(player, true, null, now);
         }
     }
 
@@ -475,6 +480,7 @@ public class RoomActor {
             switch (command) {
                 case RoomCommand.JoinCommand cmd -> handleJoin(cmd, now);
                 case RoomCommand.ReconnectCommand cmd -> handleReconnect(cmd, now);
+                case RoomCommand.AwayCommand cmd -> handleAway(cmd, now);
                 case RoomCommand.DisconnectCommand cmd -> handleDisconnect(cmd, now);
                 case RoomCommand.HostCommand cmd -> handleHostCommand(cmd, now);
                 case RoomCommand.GameActionCommand cmd -> handleGameAction(cmd, now);
@@ -492,6 +498,9 @@ public class RoomActor {
         return switch (command) {
             case RoomCommand.JoinCommand c -> "JOIN:" + c.sessionId();
             case RoomCommand.ReconnectCommand c -> "RECONNECT:" + c.sessionId();
+            case RoomCommand.AwayCommand c -> c.sessionId() != null
+                    ? playerIdOrSession(c.sessionId(), "AWAY:")
+                    : "AWAY_BEACON";
             case RoomCommand.DisconnectCommand c -> playerIdOrSession(c.sessionId(), "DISPLAY:");
             case RoomCommand.HostCommand c -> playerIdOrSession(c.sessionId(), "UNKNOWN:");
             case RoomCommand.GameActionCommand c -> playerIdOrSession(c.sessionId(), "UNKNOWN:");
@@ -600,12 +609,14 @@ public class RoomActor {
                 outboundPort.onSessionReplaced(oldSession);
             }
 
-            player.markConnected(cmd.sessionId());
+            boolean becameActivelyOnline = player.markConnected(cmd.sessionId());
             playersBySession.put(cmd.sessionId(), player);
             allDisconnectedSince = null;
 
+            boolean gainedHost = false;
             if (playersById.values().stream().noneMatch(RoomPlayer::isHost)) {
                 player.setHost(true);
+                gainedHost = true;
             }
 
             log.info("Player reconnected: id={}, nick={}, seat={}", player.playerId(), player.nickname(), player.seatNumber());
@@ -613,9 +624,50 @@ public class RoomActor {
             sendToSession(cmd.sessionId(), "JOIN_ACK", cmd.reqId(), new JoinAckPayload(
                     roomCode, ClientRole.PLAYER.name(), player.playerId(), player.playerToken(), player.nickname(), player.isHost()
             ), now);
-            broadcastSnapshots(cmd.reqId(), now);
+            if (becameActivelyOnline) {
+                notifyGamePresenceAndBroadcast(player, true, cmd.reqId(), now);
+            } else if (gainedHost) {
+                broadcastSnapshots(cmd.reqId(), now);
+            } else {
+                // 前序 HTTP /sync 已将玩家恢复为 ONLINE 并向全房广播过，此处仅向新 WS 会话补发当前快照，避免全房重复广播
+                SharedSnapshotContext shared = buildSharedSnapshotContext();
+                long snapSeq = Math.max(1L, lastBroadcastSnapshotSeq);
+                outboundPort.sendToSession(cmd.sessionId(), new S2CEnvelope(
+                        "STATE_SNAPSHOT", cmd.reqId(), snapSeq, phaseVersion, now.toEpochMilli(),
+                        buildPlayerSnapshotPayload(player, shared)
+                ));
+            }
         } catch (TipsyException ex) {
             sendError(cmd.sessionId(), cmd.reqId(), ex.errorCode(), ex.getMessage(), now);
+        }
+    }
+
+    private void handleAway(RoomCommand.AwayCommand cmd, Instant now) {
+        if (cmd.sessionId() != null) {
+            if (displaySessions.remove(cmd.sessionId())) {
+                updateAllDisconnectedMarker(now);
+                broadcastSnapshots(null, now);
+                return;
+            }
+            RoomPlayer player = playersBySession.remove(cmd.sessionId());
+            if (player == null) {
+                return;
+            }
+            boolean wasActivelyOnline = player.markAway(now);
+            log.info("Player temporarily away: id={}, nick={}", player.playerId(), player.nickname());
+            onPlayerBecameInactive(player, wasActivelyOnline, now);
+            return;
+        }
+        if (cmd.playerToken() != null && !cmd.playerToken().isBlank()) {
+            RoomPlayer player = playersByToken.get(cmd.playerToken());
+            if (player == null || player.hasActiveWsSession()) {
+                return;
+            }
+            boolean wasActivelyOnline = player.markAway(now);
+            if (wasActivelyOnline) {
+                log.info("Player temporarily away via HTTP beacon: id={}, nick={}", player.playerId(), player.nickname());
+                onPlayerBecameInactive(player, true, now);
+            }
         }
     }
 
@@ -629,11 +681,77 @@ public class RoomActor {
         if (player == null) {
             return;
         }
-        player.markDisconnected(now);
+        boolean wasActivelyOnline = player.markDisconnected(now);
         log.info("Player disconnected (entering {}s grace period): id={}, nick={}",
                 DISCONNECT_GRACE_SECONDS, player.playerId(), player.nickname());
+        onPlayerBecameInactive(player, wasActivelyOnline, now);
+    }
+
+    private void notifyGamePresenceAndBroadcast(RoomPlayer player, boolean activelyOnline, String reqId, Instant now) {
+        if (status == RoomStatus.IN_GAME && currentGame != null) {
+            try {
+                GameStepResult<Object> res = currentGame.engine()
+                        .onPlayerPresenceChanged(currentGameState, currentGameContext, player.playerId(), activelyOnline, now);
+                if (res.stateChanged() || res.finished()) {
+                    applyGameStepResult(res, reqId, now);
+                    return;
+                }
+                if (res.nextTickAt() != null) {
+                    this.nextGameTickAt = res.nextTickAt();
+                }
+            } catch (TipsyException ignored) {
+            } catch (Exception pluginEx) {
+                recoverFromPluginFailure(pluginEx, now);
+                return;
+            }
+        }
+        broadcastSnapshots(reqId, now);
+    }
+
+    private void onPlayerBecameInactive(RoomPlayer player, boolean wasActivelyOnline, Instant now) {
         updateAllDisconnectedMarker(now);
-        broadcastSnapshots(null, now);
+        boolean broadcasted = false;
+
+        // 暗线核验中：暂离/掉线且未表态的玩家不再计入阻塞核验人数
+        if (activeQuestVerification != null
+                && !activeQuestVerification.votes().containsKey(player.playerId())
+                && activeQuestVerification.eligibleVoterIds().remove(player.playerId())) {
+            if (activeQuestVerification.votes().size() >= activeQuestVerification.eligibleVoterIds().size()) {
+                resolveQuestVerification(null, now);
+                broadcasted = true;
+            }
+        }
+
+        // 改命窗口中：暂离/掉线响应者不再阻塞窗口落锤
+        if (status == RoomStatus.PENALTY_WINDOW && pendingPenaltyPlan != null) {
+            if (pendingWindowResponders.remove(player.playerId()) && pendingWindowResponders.isEmpty()) {
+                commitFinalizedPenalty(pendingPenaltyPlan, pendingSummaryTitle, null, now);
+                return;
+            }
+        }
+
+        // 对局进行中：通知小游戏（例如轮到该玩家时启动 20s 自动跳过，或投票游戏免等）
+        if (status == RoomStatus.IN_GAME && currentGame != null && wasActivelyOnline) {
+            try {
+                GameStepResult<Object> res = currentGame.engine()
+                        .onPlayerPresenceChanged(currentGameState, currentGameContext, player.playerId(), false, now);
+                if (res.stateChanged() || res.finished()) {
+                    applyGameStepResult(res, null, now);
+                    return;
+                }
+                if (res.nextTickAt() != null) {
+                    this.nextGameTickAt = res.nextTickAt();
+                }
+            } catch (TipsyException ignored) {
+            } catch (Exception pluginEx) {
+                recoverFromPluginFailure(pluginEx, now);
+                return;
+            }
+        }
+
+        if (!broadcasted) {
+            broadcastSnapshots(null, now);
+        }
     }
 
     private void handleHostCommand(RoomCommand.HostCommand cmd, Instant now) {
@@ -688,9 +806,9 @@ public class RoomActor {
                     if (params.containsKey("autoQuests")) {
                         this.autoQuestsEnabled = Boolean.parseBoolean(String.valueOf(params.get("autoQuests")));
                     }
-                    // 串烧开局福利：空手玩家各发 1 张初始道具卡
+                    // 串烧开局福利：空手在座玩家各发 1 张初始道具卡
                     for (RoomPlayer p : playersById.values()) {
-                        if (p.isConnected() && p.heldItemCount() == 0) {
+                        if (p.isSeated() && p.heldItemCount() == 0) {
                             roguelikeRegistry.drawRandomItem(random).ifPresent(p::grantItemIfCapacity);
                         }
                     }
@@ -885,15 +1003,15 @@ public class RoomActor {
                 broadcastToast(caller.nickname() + " 打出【" + card.name() + "】！", "INFO", now);
 
                 pendingPenaltyPlan = nextPlan;
-                // 移除已离线 / 不再受罚 / 没有响应卡的旧响应者
+                // 移除暂离 / 已离线 / 不再受罚 / 没有响应卡的旧响应者
                 pendingWindowResponders.removeIf(pid -> {
                     RoomPlayer rp = playersById.get(pid);
-                    return rp == null || !rp.isConnected() || !rp.hasPenaltyWindowCard() || !nextPlan.hasPenalizedPlayer(pid);
+                    return rp == null || !rp.isActivelyOnline() || !rp.hasPenaltyWindowCard() || !nextPlan.hasPenalizedPlayer(pid);
                 });
-                // 道具可能制造新的受罚者（拉垫背、反射盾转移），把其中仍持响应卡的补进名单
+                // 道具可能制造新的受罚者（拉垫背、反射盾转移），把其中前台在线且仍持响应卡的补进名单
                 for (PenaltyEntry entry : nextPlan.entries()) {
                     RoomPlayer rp = playersById.get(entry.playerId());
-                    if (rp != null && rp.isConnected() && rp.hasPenaltyWindowCard() && nextPlan.hasPenalizedPlayer(entry.playerId())) {
+                    if (rp != null && rp.isActivelyOnline() && rp.hasPenaltyWindowCard() && nextPlan.hasPenalizedPlayer(entry.playerId())) {
                         pendingWindowResponders.add(entry.playerId());
                     }
                 }
@@ -918,7 +1036,7 @@ public class RoomActor {
                         throw new TipsyException(ErrorCode.INVALID_TARGET, "请选择一位其他在座玩家");
                     }
                     RoomPlayer target = playersById.get(targetId);
-                    if (target == null || !target.isConnected() || target.heldItemCount() <= 0) {
+                    if (target == null || !target.isSeated() || target.heldItemCount() <= 0) {
                         throw new TipsyException(ErrorCode.INVALID_TARGET, "对方当前没有可顺走的道具卡");
                     }
                     caller.removeHeldItem(held.instanceId());
@@ -964,7 +1082,7 @@ public class RoomActor {
                     }
                     RoomPlayer.PlayerQuestState q = caller.activeQuest();
                     Set<String> voters = playersById.values().stream()
-                            .filter(p -> p.isConnected() && !p.playerId().equals(caller.playerId()))
+                            .filter(p -> p.isActivelyOnline() && !p.playerId().equals(caller.playerId()))
                             .map(RoomPlayer::playerId)
                             .collect(Collectors.toCollection(LinkedHashSet::new));
 
@@ -1022,7 +1140,7 @@ public class RoomActor {
                         throw new TipsyException(ErrorCode.INVALID_TARGET, "请选择一位其他在座玩家举报");
                     }
                     RoomPlayer suspect = playersById.get(suspectId);
-                    if (suspect == null || !suspect.isConnected()) {
+                    if (suspect == null || !suspect.isSeated()) {
                         throw new TipsyException(ErrorCode.INVALID_TARGET, "目标玩家不在场");
                     }
 
@@ -1064,7 +1182,7 @@ public class RoomActor {
                     }
                     String offenderId = cmd.targetPlayerId();
                     RoomPlayer offender = offenderId != null ? playersById.get(offenderId) : null;
-                    if (offender == null || !offender.isConnected()) {
+                    if (offender == null || !offender.isSeated()) {
                         throw new TipsyException(ErrorCode.INVALID_TARGET, "请选择说漏嘴的在座玩家");
                     }
                     reportTracker.recordAccuseHit(caller.playerId());
@@ -1136,7 +1254,7 @@ public class RoomActor {
                 reportTracker.recordQuestSucceeded(claimant.playerId());
             }
             List<DrinkPenaltyEvent> events = playersById.values().stream()
-                    .filter(p -> p.isConnected() && !p.playerId().equals(v.claimantId()))
+                    .filter(p -> p.isSeated() && !p.playerId().equals(v.claimantId()))
                     .map(p -> new DrinkPenaltyEvent(
                             null, "QUEST", v.questId(), p.playerId(), v.claimantId(),
                             v.rewardUnits(),
@@ -1168,11 +1286,17 @@ public class RoomActor {
 
         boolean snapshotNeeded = false;
 
-        // 0. HTTP 活跃过期：手机既没有 WebSocket 也不再轮询时，才真正判定为离线
+        // 0. HTTP 活跃过期：手机既没有 WebSocket 也不再轮询时，判定为离线并触发对局/窗口状态收敛
+        List<RoomPlayer> expiredHttpPlayers = new ArrayList<>();
         for (RoomPlayer p : playersById.values()) {
             if (p.expireHttpPresence(now)) {
-                updateAllDisconnectedMarker(now);
-                snapshotNeeded = true;
+                expiredHttpPlayers.add(p);
+            }
+        }
+        for (RoomPlayer p : expiredHttpPlayers) {
+            onPlayerBecameInactive(p, true, now);
+            if (status == RoomStatus.CLOSED) {
+                return;
             }
         }
 
@@ -1188,35 +1312,49 @@ public class RoomActor {
             return;
         }
 
-        // 2. 断线宽限期（60s）
+        // 3. 分阶段宽限期：意外掉线 60s；主动切后台暂离在大厅/结算放宽至 5 分钟，对局中保留座位 3 分钟（回合由 20s 自动跳过处理）
         for (RoomPlayer p : playersById.values()) {
-            if (!p.isConnected() && p.disconnectedAt() != null) {
-                long offlineSec = Duration.between(p.disconnectedAt(), now).getSeconds();
-                if (offlineSec >= DISCONNECT_GRACE_SECONDS) {
-                    if (p.isHost()) {
-                        Optional<RoomPlayer> newHost = playersById.values().stream()
-                                .filter(RoomPlayer::isConnected)
-                                .findFirst();
-                        if (newHost.isPresent()) {
-                            p.setHost(false);
-                            newHost.get().setHost(true);
-                            broadcastToast("原房主离线，已移交房主给 " + newHost.get().nickname(), "INFO", now);
-                            snapshotNeeded = true;
-                        }
+            if (p.presenceStatus() == PresenceStatus.ONLINE || p.inactiveSince() == null) {
+                continue;
+            }
+            long inactiveSec = Duration.between(p.inactiveSince(), now).getSeconds();
+            long graceSec = p.isAway()
+                    ? (status == RoomStatus.IN_GAME ? AWAY_IN_GAME_GRACE_SECONDS : AWAY_IDLE_GRACE_SECONDS)
+                    : DISCONNECT_GRACE_SECONDS;
+            if (inactiveSec >= graceSec) {
+                boolean wasAway = p.isAway();
+                if (p.downgradeAwayToOffline()) {
+                    snapshotNeeded = true;
+                }
+                if (p.isHost()) {
+                    Optional<RoomPlayer> newHost = playersById.values().stream()
+                            .filter(RoomPlayer::isActivelyOnline)
+                            .findFirst();
+                    if (newHost.isPresent()) {
+                        p.setHost(false);
+                        newHost.get().setHost(true);
+                        String prefix = wasAway ? "原房主长时间暂离，已移交房主给 " : "原房主离线，已移交房主给 ";
+                        broadcastToast(prefix + newHost.get().nickname(), "INFO", now);
+                        snapshotNeeded = true;
                     }
+                }
 
-                    if (status == RoomStatus.IN_GAME && currentGame != null && !p.isNotifiedLeftCurrentRound()) {
-                        p.setNotifiedLeftCurrentRound(true);
-                        try {
-                            GameStepResult<Object> res = currentGame.engine()
-                                    .onPlayerLeft(currentGameState, currentGameContext, p.playerId(), now);
-                            applyGameStepResult(res, null, now);
+                if (status == RoomStatus.IN_GAME && currentGame != null && !p.isNotifiedLeftCurrentRound()) {
+                    p.setNotifiedLeftCurrentRound(true);
+                    try {
+                        GameStepResult<Object> res = currentGame.engine()
+                                .onPlayerLeft(currentGameState, currentGameContext, p.playerId(), now);
+                        applyGameStepResult(res, null, now);
+                        if (res.stateChanged() || res.finished()) {
                             snapshotNeeded = false;
-                        } catch (TipsyException ignored) {
-                        } catch (Exception pluginEx) {
-                            recoverFromPluginFailure(pluginEx, now);
+                        }
+                        if (status != RoomStatus.IN_GAME) {
                             return;
                         }
+                    } catch (TipsyException ignored) {
+                    } catch (Exception pluginEx) {
+                        recoverFromPluginFailure(pluginEx, now);
+                        return;
                     }
                 }
             }
@@ -1354,7 +1492,7 @@ public class RoomActor {
 
     private void assignSideQuestsToOnlinePlayers(boolean toastNotify, Instant now) {
         List<RoomPlayer> online = playersById.values().stream()
-                .filter(RoomPlayer::isConnected)
+                .filter(RoomPlayer::isSeated)
                 .toList();
         List<SideQuest> pool = roguelikeRegistry.listSideQuests().stream()
                 .filter(q -> online.size() >= q.minPlayers())
@@ -1470,12 +1608,12 @@ public class RoomActor {
         // 优胜者抽卡奖励：从本局未受罚的在线玩家（优先造成惩罚的对手）中抽 1 人发 1 张道具卡
         rewardRoundWinnerCard(result.penalties(), evaluatedPlan, now);
 
-        // 判断是否需要开启 6 秒道具响应窗口（仅当可拦截且受罚在线玩家手头持有响应卡时才开启，零多余等待）
+        // 判断是否需要开启 6 秒道具响应窗口（仅当可拦截且受罚前台在线玩家手头持有响应卡时才开启，AWAY 暂离玩家不卡窗口）
         Set<String> responders = new LinkedHashSet<>();
         if (evaluatedPlan.interceptable() && !evaluatedPlan.entries().isEmpty()) {
             for (PenaltyEntry entry : evaluatedPlan.entries()) {
                 RoomPlayer rp = playersById.get(entry.playerId());
-                if (rp != null && rp.isConnected() && rp.hasPenaltyWindowCard()) {
+                if (rp != null && rp.isActivelyOnline() && rp.hasPenaltyWindowCard()) {
                     responders.add(rp.playerId());
                 }
             }
@@ -1580,7 +1718,7 @@ public class RoomActor {
             for (DrinkPenaltyEvent ev : rawEvents) {
                 if (ev.causedByPlayerId() != null && !penalized.contains(ev.causedByPlayerId())) {
                     RoomPlayer candidate = playersById.get(ev.causedByPlayerId());
-                    if (candidate != null && candidate.isConnected() && candidate.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS) {
+                    if (candidate != null && candidate.isSeated() && candidate.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS) {
                         chosen = candidate;
                         break;
                     }
@@ -1590,7 +1728,7 @@ public class RoomActor {
 
         if (chosen == null) {
             List<RoomPlayer> winners = playersById.values().stream()
-                    .filter(p -> p.isConnected() && !penalized.contains(p.playerId()) && p.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS)
+                    .filter(p -> p.isSeated() && !penalized.contains(p.playerId()) && p.heldItemCount() < RoomPlayer.MAX_HELD_ITEMS)
                     .toList();
             if (!winners.isEmpty()) {
                 chosen = winners.get(random.nextInt(winners.size()));
@@ -1605,7 +1743,7 @@ public class RoomActor {
     private void grantRandomCardWithToast(RoomPlayer recipient, boolean isConsolation, Instant now) {
         roguelikeRegistry.drawRandomItem(random).ifPresent(card -> {
             Optional<HeldItemDto> granted = recipient.grantItemIfCapacity(card);
-            if (granted.isPresent() && recipient.isConnected() && recipient.sessionId() != null) {
+            if (granted.isPresent() && recipient.isActivelyOnline() && recipient.sessionId() != null) {
                 String prefix = isConsolation ? "非酋护体补偿手牌：" : "获得道具卡：";
                 sendToSession(recipient.sessionId(), "TOAST", null,
                         new ToastPayload(prefix + "【" + card.name() + "】", "INFO"), now);
@@ -1654,7 +1792,7 @@ public class RoomActor {
 
     private List<PlayerRef> onlinePlayerRefs() {
         return playersById.values().stream()
-                .filter(RoomPlayer::isConnected)
+                .filter(RoomPlayer::isSeated)
                 .map(RoomPlayer::toPlayerRef)
                 .toList();
     }
@@ -1675,7 +1813,7 @@ public class RoomActor {
     }
 
     private void updateAllDisconnectedMarker(Instant now) {
-        boolean anyOnlinePlayer = playersById.values().stream().anyMatch(RoomPlayer::isConnected);
+        boolean anyOnlinePlayer = playersById.values().stream().anyMatch(RoomPlayer::isActivelyOnline);
         if (!anyOnlinePlayer && displaySessions.isEmpty()) {
             if (allDisconnectedSince == null) {
                 allDisconnectedSince = now;
@@ -1717,7 +1855,7 @@ public class RoomActor {
         SharedSnapshotContext shared = buildSharedSnapshotContext();
 
         for (RoomPlayer player : playersById.values()) {
-            if (!player.isConnected() || player.sessionId() == null) {
+            if (!player.isActivelyOnline() || player.sessionId() == null) {
                 continue;
             }
             StateSnapshotPayload payload = buildPlayerSnapshotPayload(player, shared);
@@ -1743,7 +1881,8 @@ public class RoomActor {
                         p.nickname(),
                         p.seatNumber(),
                         p.isHost(),
-                        p.isConnected(),
+                        p.isSeated(),
+                        p.presenceStatus().name(),
                         p.heldItemCount(),
                         p.hasOngoingQuest()
                 ))
@@ -1910,7 +2049,7 @@ public class RoomActor {
         long eventSeq = ++seq;
         S2CEnvelope env = new S2CEnvelope(type, reqId, eventSeq, phaseVersion, now.toEpochMilli(), payload);
         for (RoomPlayer player : playersById.values()) {
-            if (player.isConnected() && player.sessionId() != null) {
+            if (player.isActivelyOnline() && player.sessionId() != null) {
                 outboundPort.sendToSession(player.sessionId(), env);
             }
         }
@@ -1983,6 +2122,7 @@ public class RoomActor {
             int seatNumber,
             boolean host,
             boolean online,
+            String presence,
             int itemCount,
             boolean hasActiveQuest
     ) {

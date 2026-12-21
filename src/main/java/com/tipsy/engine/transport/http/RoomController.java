@@ -138,6 +138,18 @@ public class RoomController {
         return ResponseEntity.ok(joinFuture(room.dispatchHttpEnvelope(playerToken, envelope)));
     }
 
+    @PostMapping("/api/rooms/{roomCode}/away")
+    public ResponseEntity<Void> markPlayerAway(
+            @PathVariable String roomCode,
+            @RequestHeader(value = "X-Player-Token", required = false) String playerToken
+    ) {
+        if (playerToken != null && !playerToken.isBlank()) {
+            roomManager.findRoom(roomCode)
+                    .ifPresent(room -> room.submit(new com.tipsy.engine.room.RoomCommand.AwayCommand(null, playerToken)));
+        }
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping(value = "/api/rooms/{roomCode}/qrcode.svg", produces = "image/svg+xml;charset=UTF-8")
     public ResponseEntity<String> roomQrCodeSvg(
             @PathVariable String roomCode,
