@@ -58,14 +58,26 @@ class RoomActorAndPipelineIntegrationTest {
         };
 
         PenaltyPlan result = pipeline.evaluate(
-                List.of(DrinkPenaltyEvent.fromGame("blind_777", "p1", "p2", 1.0, "手抖最差")),
+                List.of(DrinkPenaltyEvent.fromGame("greedy_cup", "p1", "p2", 1.5, "注入 +3 至 93（溢出线 93 · 高水位基础1.5杯）")),
                 snapshot,
-                List.of(doubleHook)
+                List.of(doubleHook),
+                0.5,
+                "李四 火上浇油"
         );
 
         assertThat(result.entries()).hasSize(1);
         assertThat(result.entries().getFirst().nickname()).isEqualTo("张三");
-        assertThat(result.entries().getFirst().units()).isEqualTo(2.0);
+        assertThat(result.entries().getFirst().units()).isEqualTo(4.0);
+        assertThat(result.causalChain()).first().isEqualTo("基础 1.5杯");
+        assertThat(result.causalChain()).contains("李四 火上浇油 +0.5杯");
+
+        // 无天灾、无道具的普通局也必须亮出基础杯数
+        PenaltyPlan plainResult = pipeline.evaluate(
+                List.of(DrinkPenaltyEvent.fromGame("bomb_pass", "p2", "p1", 1.0, "炸弹在手中引爆")),
+                snapshot,
+                List.of()
+        );
+        assertThat(plainResult.causalChain()).containsExactly("基础 1杯");
     }
 
     @Test

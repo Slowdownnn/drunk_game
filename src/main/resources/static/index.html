@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="theme-color" content="#f2f2f7" />
   <title>酒局房间</title>
-  <link rel="stylesheet" href="/css/app.css?v=7" />
+  <link rel="stylesheet" href="/css/app.css?v=8" />
 </head>
 <body>
   <div id="flash-overlay" class="flash-overlay"></div>
@@ -184,10 +184,22 @@
             <span id="stage-round-pill" class="ios-badge">第 1 局</span>
             <h2 id="stage-game-name" class="stage-title">游戏</h2>
           </div>
-          <button id="btn-host-abort" class="ios-inline-action danger is-hidden" type="button">结束本局</button>
+          <div id="stage-host-controls" class="stage-host-controls is-hidden">
+            <button id="btn-host-skip-turn" class="ios-stage-pill is-hidden" type="button">跳过当前人</button>
+            <button id="btn-host-reroll" class="ios-stage-pill is-hidden" type="button">换一题</button>
+            <button id="btn-host-abort" class="ios-stage-pill danger" type="button">结束本局</button>
+          </div>
         </div>
 
         <p id="stage-game-rule" class="stage-rule-text"></p>
+
+        <!-- 中途入座围观提示条 -->
+        <div id="spectator-banner" class="ios-live-banner spectator-banner is-hidden">
+          <div class="live-banner-pills">
+            <span class="mod-pill spectator">围观本局</span>
+            <span class="mod-desc">你刚入座，本局先围观战况，下一局开局自动拉你上桌</span>
+          </div>
+        </div>
 
         <!-- 结算或响应等待卡片 -->
         <div id="penalty-banner" class="ios-result-banner is-hidden"></div>
@@ -414,6 +426,45 @@
     </div>
   </div>
 
-  <script src="/js/app.js?v=7"></script>
+  <!-- 修改昵称抽屉 -->
+  <div id="modal-rename" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-rename"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3>修改我的昵称</h3>
+        <button data-close-modal="modal-rename" class="sheet-done-btn" type="button">取消</button>
+      </div>
+      <p class="sheet-subhead">在大厅或局间可随时更换昵称，酒量战绩会自动保留</p>
+      <div class="ios-inset-group" style="margin-bottom:14px;">
+        <div class="ios-cell-input">
+          <label for="input-rename-nick">新昵称</label>
+          <input id="input-rename-nick" type="text" maxlength="12" placeholder="输入 1~12 字昵称" autocomplete="off" />
+        </div>
+      </div>
+      <div class="ios-action-group">
+        <button id="btn-confirm-rename" class="ios-btn ios-btn-filled" type="button">保存昵称</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 房主成员快捷管理抽屉 -->
+  <div id="modal-member-actions" class="ios-sheet-root" aria-hidden="true">
+    <div class="ios-sheet-backdrop" data-close-modal="modal-member-actions"></div>
+    <div class="ios-sheet-panel">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3 id="member-sheet-title">成员操作</h3>
+        <button data-close-modal="modal-member-actions" class="sheet-done-btn" type="button">取消</button>
+      </div>
+      <p id="member-sheet-sub" class="sheet-subhead"></p>
+      <div class="ios-action-group">
+        <button id="btn-member-transfer-host" class="ios-btn ios-btn-tinted" type="button">移交房主给 TA</button>
+        <button id="btn-member-kick" class="ios-btn ios-btn-danger" type="button">移出房间</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/app.js?v=8"></script>
 </body>
 </html>

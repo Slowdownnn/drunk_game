@@ -100,6 +100,11 @@
       this.tone(440, 0.09, 'sine', 0.09);
       setTimeout(() => this.tone(660, 0.14, 'sine', 0.09), 65);
     },
+    reveal() {
+      this.tone(392, 0.08, 'triangle', 0.08);
+      setTimeout(() => this.tone(523.25, 0.12, 'triangle', 0.09), 90);
+      setTimeout(() => this.tone(659.25, 0.16, 'sine', 0.1), 190);
+    },
     alert() {
       this.tone(210, 0.24, 'sawtooth', 0.14);
     }
@@ -152,6 +157,8 @@
 
     uiRoundKey: '',
     stageDomSig: '',
+    lastSummaryRevealKey: '',
+    selectedMemberTarget: null,
     blindHoldStartPerf: null,
     blindAnimFrame: null,
     cupHoldStartPerf: null,
@@ -439,7 +446,8 @@
     'GAME_ACTION',
     'USE_ITEM',
     'REPORT_QUEST',
-    'SUBMIT_PROMPT'
+    'SUBMIT_PROMPT',
+    'RENAME'
   ]);
 
   async function dispatchViaHttp(envObj) {
@@ -833,8 +841,11 @@
         break;
       }
       case 'PENALTY_FINALIZED': {
-        Sound.alert();
-        triggerHapticFlash([140, 60, 180], true);
+        Sound.reveal();
+        setTimeout(() => {
+          Sound.alert();
+          triggerHapticFlash([120, 50, 160], true);
+        }, 280);
         if (env.payload && env.payload.penaltyPlan && Array.isArray(env.payload.penaltyPlan.entries) && env.payload.penaltyPlan.entries.length) {
           const spoken = env.payload.penaltyPlan.entries.map((e) => `${e.nickname}喝${e.units}杯`).join('，');
           speakDealer(`本局结算，${spoken}`);
@@ -925,6 +936,11 @@
     }
 
     const players = snap.players || [];
+    const selfPlayer = players.find((p) => p.playerId === snap.selfPlayerId);
+    if (selfPlayer && selfPlayer.nickname && selfPlayer.nickname !== App.nickname) {
+      App.nickname = selfPlayer.nickname;
+      saveSession();
+    }
     const seatedCount = players.filter((p) => p.online).length;
     const activeOnlineCount = players.filter((p) => playerPresenceOf(p) === 'ONLINE').length;
     const awayCount = players.filter((p) => playerPresenceOf(p) === 'AWAY').length;
@@ -932,13 +948,20 @@
       ? `在座成员 · ${activeOnlineCount} 人在线 · ${awayCount} 人暂离`
       : `在座成员 · ${activeOnlineCount} 人在线`;
 
+    const canRenameNow = snap.viewerRole === 'PLAYER'
+      && (snap.roomStatus === 'LOBBY' || snap.roomStatus === 'SUMMARY');
     const strip = document.getElementById('players-strip');
     strip.innerHTML = '';
     players.forEach((p) => {
       const presence = playerPresenceOf(p);
+      const isSelf = p.playerId === snap.selfPlayerId;
+      const isEditableSelf = isSelf && canRenameNow;
+      const isManageable = snap.selfIsHost && !isSelf;
       const chip = document.createElement('div');
       chip.className = 'avatar-chip'
-        + (p.playerId === snap.selfPlayerId ? ' self' : '')
+        + (isSelf ? ' self' : '')
+        + (isEditableSelf ? ' is-editable' : '')
+        + (isManageable ? ' is-manageable' : '')
         + (presence === 'AWAY' ? ' away' : (presence === 'OFFLINE' ? ' offline' : ''));
 
       const color = avatarColorFor(p.seatNumber);
@@ -947,6 +970,7 @@
       const presenceBadge = presence === 'AWAY'
         ? `<span class="presence-tag away">暂离</span>`
         : (presence === 'OFFLINE' ? `<span class="presence-tag offline">离线</span>` : '');
+      const editHint = isEditableSelf ? `<span class="edit-nick-tag">改名</span>` : '';
 
       chip.innerHTML = `
         <span class="avatar-circle" style="background:${color};">${escapeHtml(initialOf(p.nickname))}</span>
@@ -954,14 +978,35 @@
         ${presenceBadge}
         ${cardBadge}
         ${hostBadge}
+        ${editHint}
       `;
 
-      if (snap.selfIsHost && p.playerId !== snap.selfPlayerId && presence !== 'ONLINE') {
+      if (isEditableSelf) {
+        chip.title = '点击修改昵称';
+        chip.onclick = () => {
+          Sound.tap();
+          const inp = document.getElementById('input-rename-nick');
+          inp.value = p.nickname || '';
+          openSheet('modal-rename');
+          setTimeout(() => { inp.focus(); inp.select(); }, 120);
+        };
+      } else if (isManageable) {
+        chip.title = '点击管理该成员（移交房主 / 移出房间）';
+        chip.onclick = () => {
+          Sound.tap();
+          openMemberActionsSheet(p);
+        };
+      }
+
+      if (snap.selfIsHost && !isSelf && presence !== 'ONLINE') {
         const kick = document.createElement('button');
         kick.className = 'chip-kick-btn';
         kick.type = 'button';
         kick.textContent = '×';
-        kick.onclick = () => sendWs('ROOM_COMMAND', { command: 'KICK_PLAYER', targetPlayerId: p.playerId });
+        kick.onclick = (e) => {
+          e.stopPropagation();
+          sendWs('ROOM_COMMAND', { command: 'KICK_PLAYER', targetPlayerId: p.playerId });
+        };
         chip.appendChild(kick);
       }
       strip.appendChild(chip);
@@ -1169,7 +1214,9 @@
 
     const myEntries = ((pw.pendingPlan && pw.pendingPlan.entries) || []).filter((e) => e.playerId === snap.selfPlayerId);
     const totalMyCups = myEntries.reduce((s, e) => s + e.units, 0);
-    document.getElementById('pw-summary').textContent = `当前即将落到你身上：${totalMyCups} 杯罚酒`;
+    const pwTags = ((pw.pendingPlan && pw.pendingPlan.causalChain) || []);
+    const pwBreakdown = pwTags.length ? `（${pwTags.join(' · ')}）` : '';
+    document.getElementById('pw-summary').textContent = `当前即将落到你身上：${totalMyCups} 杯罚酒${pwBreakdown}`;
 
     const needsTarget = responseCards.some((c) => c.requiresTarget);
     const targetSec = document.getElementById('pw-target-section');
@@ -1251,6 +1298,18 @@
       });
     }
     openSheet('modal-picker');
+  }
+
+  function openMemberActionsSheet(player) {
+    App.selectedMemberTarget = player;
+    const presence = playerPresenceOf(player);
+    const statusText = presence === 'ONLINE' ? '在线' : (presence === 'AWAY' ? '切后台暂离' : '已离线');
+    document.getElementById('member-sheet-title').textContent = `成员操作 · ${player.nickname}`;
+    document.getElementById('member-sheet-sub').textContent = `${player.seatNumber} 号座 · ${statusText}`;
+    const transferBtn = document.getElementById('btn-member-transfer-host');
+    transferBtn.disabled = presence === 'OFFLINE';
+    transferBtn.textContent = presence === 'OFFLINE' ? '对方已离线（无法移交房主）' : `移交房主给 ${player.nickname}`;
+    openSheet('modal-member-actions');
   }
 
   function renderLobby(snap, onlineCount, activeOnlineCount = onlineCount, awayCount = 0) {
@@ -1407,10 +1466,20 @@
     const ruleEl = document.getElementById('stage-game-rule');
     ruleEl.textContent = game.shortRule;
     ruleEl.classList.toggle('is-hidden', snap.roomStatus !== 'IN_GAME');
-    document.getElementById('btn-host-abort').classList.toggle(
-      'is-hidden',
-      !(snap.selfIsHost && snap.roomStatus === 'IN_GAME')
-    );
+
+    const hostControls = document.getElementById('stage-host-controls');
+    const showHostInGame = !!(snap.selfIsHost && snap.roomStatus === 'IN_GAME');
+    hostControls.classList.toggle('is-hidden', !showHostInGame);
+    if (showHostInGame) {
+      const caps = snap.stageControls || {};
+      document.getElementById('btn-host-skip-turn').classList.toggle('is-hidden', !caps.canSkipTurn);
+      document.getElementById('btn-host-reroll').classList.toggle('is-hidden', !caps.canRerollPrompt);
+    }
+
+    const spectatorBanner = document.getElementById('spectator-banner');
+    if (spectatorBanner) {
+      spectatorBanner.classList.toggle('is-hidden', !(snap.selfSpectating && snap.roomStatus === 'IN_GAME'));
+    }
 
     const banner = document.getElementById('penalty-banner');
     const hostBar = document.getElementById('summary-host-bar');
@@ -1420,7 +1489,7 @@
     if (snap.roomStatus === 'PENALTY_WINDOW' && snap.penaltyWindow) {
       document.body.classList.remove('bomb-danger-mode');
       stopBombHeartbeat();
-      banner.classList.remove('is-hidden');
+      banner.classList.remove('is-hidden', 'is-revealing');
       hostBar.classList.add('is-hidden');
       const names = (snap.penaltyWindow.responderNicknames || []).join('、');
       banner.innerHTML = `
@@ -1433,22 +1502,48 @@
       document.body.classList.remove('bomb-danger-mode');
       stopBombHeartbeat();
       banner.classList.remove('is-hidden');
+      const revealKey = `${snap.roundNumber}-${game.id}`;
+      if (App.lastSummaryRevealKey !== revealKey) {
+        App.lastSummaryRevealKey = revealKey;
+        banner.classList.remove('is-revealing');
+        void banner.offsetWidth;
+        banner.classList.add('is-revealing');
+      }
       const plan = snap.lastPenaltyPlan;
       const entries = (plan && plan.entries) || [];
-      const tags = (plan && plan.causalChain) || [];
+      const originEvents = (plan && Array.isArray(plan.originEvents)) ? plan.originEvents : [];
+      const originBaseByPlayer = {};
+      const distinctOriginBases = [];
+      originEvents.forEach((ev) => {
+        if (ev && ev.baseUnits > 0) {
+          const formatted = String(ev.baseUnits);
+          if (!distinctOriginBases.includes(formatted)) distinctOriginBases.push(formatted);
+          if (ev.targetPlayerId && originBaseByPlayer[ev.targetPlayerId] == null) {
+            originBaseByPlayer[ev.targetPlayerId] = formatted;
+          }
+        }
+      });
+      let tags = ((plan && plan.causalChain) || []).slice();
+      if (entries.length && !tags.some((t) => String(t).startsWith('基础 ')) && distinctOriginBases.length) {
+        tags.unshift(`基础 ${distinctOriginBases.join('/')}杯`);
+      }
 
       if (!entries.length) {
         banner.innerHTML = `<div class="receipt-safe-empty">${escapeHtml(snap.summaryTitle || '本局无人受罚')}</div>`;
       } else {
+        const multiBase = distinctOriginBases.length > 1;
         const rowsHtml = entries.map((e, idx) => {
           const color = avatarColorFor(seatMap[e.playerId] || (idx + 1));
+          const rowBase = multiBase && originBaseByPlayer[e.playerId]
+            ? `基础 ${originBaseByPlayer[e.playerId]}杯 · `
+            : '';
           return `
-            <div class="receipt-row">
+            <div class="receipt-row" style="animation-delay:${Math.min(idx * 90, 360)}ms;">
               <div class="receipt-person">
                 <span class="receipt-avatar" style="background:${color};">${escapeHtml(initialOf(e.nickname))}</span>
                 <div class="receipt-meta">
                   <div class="receipt-name">${escapeHtml(e.nickname)}</div>
-                  <div class="receipt-reason">${escapeHtml(e.reason)}</div>
+                  <div class="receipt-reason">${escapeHtml(rowBase + (e.reason || ''))}</div>
                 </div>
               </div>
               <span class="receipt-cups-badge">喝 ${e.units} 杯</span>
@@ -1457,7 +1552,10 @@
         }).join('');
 
         const tagsHtml = tags.length
-          ? `<div class="receipt-tags">${tags.map((t) => `<span class="effect-chip">${escapeHtml(t)}</span>`).join('')}</div>`
+          ? `<div class="receipt-tags">${tags.map((t) => {
+              const cls = String(t).startsWith('基础 ') ? 'effect-chip base' : 'effect-chip';
+              return `<span class="${cls}">${escapeHtml(t)}</span>`;
+            }).join('')}</div>`
           : '';
 
         banner.innerHTML = `<div class="receipt-list">${rowsHtml}</div>${tagsHtml}`;
@@ -1468,6 +1566,7 @@
       nextBtn.textContent = (snap.playlist && snap.playlist.enabled) ? '下一关（串烧）' : '随机换一个';
     } else {
       banner.classList.add('is-hidden');
+      banner.classList.remove('is-revealing');
       hostBar.classList.add('is-hidden');
     }
 
@@ -1578,7 +1677,7 @@
             <span>${escapeHtml(rel)}</span>
             ${isEqual ? '<span class="hl-compare-sub">撞柱</span>' : ''}
           </div>
-          ${renderPokerCard(v.fatalDrawnCard, 'is-fatal')}
+          ${renderPokerCard(v.fatalDrawnCard, 'is-fatal is-reveal-flip')}
         `;
       }
 
@@ -1750,10 +1849,10 @@
     const doneCount = (v.submittedPlayerIds || []).length;
     const totalCount = (v.redTeam || []).length + (v.blueTeam || []).length;
 
-    if (snap.viewerRole === 'DISPLAY') {
+    if (snap.viewerRole === 'DISPLAY' || snap.selfSpectating) {
       canvas.innerHTML = `
         ${teamsBarHtml}
-        <div class="bomb-topic-title" style="font-size:26px;margin:14px 0;">${escapeHtml(v.topic)}</div>
+        <div class="bomb-topic-title" style="font-size:${snap.viewerRole === 'DISPLAY' ? '26px' : '20px'};margin:14px 0;">${escapeHtml(v.topic)}</div>
         <div class="dilemma-grid">
           <div class="dilemma-btn" style="display:flex;align-items:center;justify-content:center;cursor:default;">${escapeHtml(v.optionA)}</div>
           <div class="dilemma-btn" style="display:flex;align-items:center;justify-content:center;cursor:default;">${escapeHtml(v.optionB)}</div>
@@ -1764,7 +1863,7 @@
       return;
     }
 
-    const sig = `teamsync-${snap.roundNumber}-${v.myChoice || 'none'}`;
+    const sig = `teamsync-${snap.roundNumber}-${v.topic || ''}-${v.optionA || ''}-${v.myChoice || 'none'}`;
     if (App.stageDomSig === sig && document.getElementById('ts-progress')) {
       document.getElementById('ts-progress').textContent = `已锁定 ${doneCount}/${totalCount}`;
       bindCountdown('ts-cd', v.deadlineMs);
@@ -1841,11 +1940,11 @@
 
     const doneCount = (v.tappedPlayerIds || []).length + (v.falseStartedPlayerIds || []).length;
 
-    if (snap.viewerRole === 'DISPLAY') {
+    if (snap.viewerRole === 'DISPLAY' || snap.selfSpectating) {
       const cls = v.signal === 'GREEN_GO' ? 'go' : (v.signal === 'AMBER_FAKE' ? 'fake' : 'wait');
       const title = v.signal === 'GREEN_GO' ? '绿灯！立即抢按！' : (v.signal === 'AMBER_FAKE' ? '假动作！别按！' : '屏住呼吸...');
       canvas.innerHTML = `
-        <div class="reaction-pad ${cls}">
+        <div class="reaction-pad ${cls}" style="cursor:default;">
           <div class="reaction-headline">${title}</div>
           <div class="reaction-sub">已响应 ${doneCount} / ${v.totalPlayers}</div>
         </div>
@@ -1931,7 +2030,7 @@
     }
 
     const doneCount = (v.submittedPlayerIds || []).length;
-    if (snap.viewerRole === 'DISPLAY') {
+    if (snap.viewerRole === 'DISPLAY' || snap.selfSpectating) {
       canvas.innerHTML = `
         <div class="watch-dial">
           <svg viewBox="0 0 220 220">
@@ -2241,7 +2340,7 @@
 
     const holderObj = (players || []).find((p) => p.playerId === v.holderPlayerId);
     const holderAway = !!(holderObj && playerPresenceOf(holderObj) !== 'ONLINE');
-    const sig = `bomb-${snap.roundNumber}-${v.holderPlayerId}-${holding}-${holderAway}`;
+    const sig = `bomb-${snap.roundNumber}-${v.topic || ''}-${v.holderPlayerId}-${holding}-${holderAway}`;
     if (App.stageDomSig === sig) {
       const cnt = document.getElementById('bomb-pass-count');
       if (cnt) cnt.textContent = `已传递 ${v.passCount} 次`;
@@ -2325,30 +2424,31 @@
         </div>
       `;
 
-      requestAnimationFrame(() => {
-        canvas.querySelectorAll('.row-bar-fill').forEach((bar) => {
-          bar.style.width = bar.getAttribute('data-pct') + '%';
+      setTimeout(() => {
+        requestAnimationFrame(() => {
+          canvas.querySelectorAll('.row-bar-fill').forEach((bar) => {
+            bar.style.width = bar.getAttribute('data-pct') + '%';
+          });
         });
-      });
+      }, 150);
       return;
     }
 
     const votedCount = (v.votedPlayerIds || []).length;
     const totalCount = v.requiredVoters || (snap.viewerRole === 'DISPLAY' ? v.totalPlayers : (v.candidates || []).length);
 
-    if (snap.viewerRole === 'DISPLAY') {
+    if (snap.viewerRole === 'DISPLAY' || snap.selfSpectating) {
       canvas.innerHTML = `
         <span class="ios-badge">${escapeHtml(v.modeTitle)}</span>
-        <div class="bomb-topic-title" style="font-size:30px;margin:18px 0;">${escapeHtml(v.question)}</div>
+        <div class="bomb-topic-title" style="font-size:${snap.viewerRole === 'DISPLAY' ? '30px' : '22px'};margin:18px 0;">${escapeHtml(v.question)}</div>
         <p class="caption-muted" style="font-size:16px;">已匿名投票 ${votedCount} / ${totalCount} · <span id="vote-cd"></span></p>
       `;
       bindCountdown('vote-cd', v.deadlineMs);
       return;
     }
 
-    // 签名必须包含候选人列表：有人中途离场时服务端会收紧 candidates，
-    // 不进签名的话 DOM 不重建，已离场玩家会残留在可投票列表里
-    const sig = `vote-play-${snap.roundNumber}-${v.myVotedTargetId || 'none'}-${(v.candidates || []).map((c) => c.playerId).join('.')}`;
+    // 签名必须包含题目与候选人列表：房主换题或有人中途离场时强制重建 DOM
+    const sig = `vote-play-${snap.roundNumber}-${v.question || ''}-${v.myVotedTargetId || 'none'}-${(v.candidates || []).map((c) => c.playerId).join('.')}`;
     if (App.stageDomSig === sig && document.getElementById('vote-progress-text')) {
       document.getElementById('vote-progress-text').textContent = `已投 ${votedCount}/${totalCount}`;
       bindCountdown('vote-cd', v.deadlineMs);
@@ -2863,9 +2963,52 @@
       Sound.tap();
       sendWs('ROOM_COMMAND', { command: 'RANDOM_GAME' });
     };
+    document.getElementById('btn-host-skip-turn').onclick = () => {
+      Sound.tap();
+      sendWs('ROOM_COMMAND', { command: 'SKIP_CURRENT_TURN' });
+    };
+    document.getElementById('btn-host-reroll').onclick = () => {
+      Sound.tap();
+      sendWs('ROOM_COMMAND', { command: 'REROLL_PROMPT' });
+    };
     document.getElementById('btn-host-abort').onclick = () => {
       Sound.tap();
       sendWs('ROOM_COMMAND', { command: 'BACK_TO_LOBBY' });
+    };
+
+    const submitRename = () => {
+      const inp = document.getElementById('input-rename-nick');
+      const nextNick = (inp.value || '').trim();
+      if (!nextNick || nextNick.length > 12) {
+        showToast('请输入 1~12 字的新昵称', 'WARN');
+        inp.focus();
+        return;
+      }
+      Sound.tap();
+      sendWs('RENAME', { nickname: nextNick });
+      closeSheet('modal-rename');
+    };
+    document.getElementById('btn-confirm-rename').onclick = submitRename;
+    document.getElementById('input-rename-nick').onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitRename();
+      }
+    };
+
+    document.getElementById('btn-member-transfer-host').onclick = () => {
+      const target = App.selectedMemberTarget;
+      if (!target) return;
+      Sound.tap();
+      sendWs('ROOM_COMMAND', { command: 'TRANSFER_HOST', targetPlayerId: target.playerId });
+      closeSheet('modal-member-actions');
+    };
+    document.getElementById('btn-member-kick').onclick = () => {
+      const target = App.selectedMemberTarget;
+      if (!target) return;
+      Sound.tap();
+      sendWs('ROOM_COMMAND', { command: 'KICK_PLAYER', targetPlayerId: target.playerId });
+      closeSheet('modal-member-actions');
     };
     document.getElementById('btn-replay-same').onclick = () => {
       Sound.tap();

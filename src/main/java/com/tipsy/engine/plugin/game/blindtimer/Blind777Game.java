@@ -144,6 +144,11 @@ public class Blind777Game implements MiniGame<Blind777Game.State> {
     }
 
     @Override
+    public boolean isParticipant(State state, String playerId) {
+        return playerId != null && state.activePlayers().containsKey(playerId);
+    }
+
+    @Override
     public Object buildPlayerView(State state, String viewerPlayerId) {
         Long mySubmission = state.submissions().get(viewerPlayerId);
         boolean isFinished = state.phase() == Phase.FINISHED;
@@ -215,7 +220,7 @@ public class Blind777Game implements MiniGame<Blind777Game.State> {
                             : String.format("按出 %.2fs · 差 %.2fs%s",
                                     r.elapsedMs() / 1000.0,
                                     r.diffMs() / 1000.0,
-                                    godlikeHit ? "（神准局加码）" : "");
+                                    godlikeHit ? "（神准局基础1.5杯）" : "");
                     penalties.add(DrinkPenaltyEvent.fromGame(GAME_ID, r.playerId(), bestPlayerId, penaltyCups, reason));
                 }
             }

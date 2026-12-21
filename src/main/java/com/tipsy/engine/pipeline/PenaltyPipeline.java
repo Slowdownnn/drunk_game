@@ -79,6 +79,26 @@ public class PenaltyPipeline {
             }
         }
 
+        if (!plan.entries().isEmpty() && !events.isEmpty()) {
+            List<String> distinctBases = events.stream()
+                    .filter(ev -> ev.baseUnits() > 0)
+                    .map(ev -> formatUnits(ev.baseUnits()))
+                    .distinct()
+                    .toList();
+            if (!distinctBases.isEmpty()) {
+                List<String> chainWithBase = new ArrayList<>();
+                chainWithBase.add("基础 " + String.join("/", distinctBases) + "杯");
+                chainWithBase.addAll(plan.causalChain());
+                plan = new PenaltyPlan(
+                        plan.planId(),
+                        plan.originEvents(),
+                        plan.entries(),
+                        chainWithBase,
+                        plan.interceptable()
+                );
+            }
+        }
+
         return plan;
     }
 

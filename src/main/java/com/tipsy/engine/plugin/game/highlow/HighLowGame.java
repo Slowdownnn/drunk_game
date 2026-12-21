@@ -267,6 +267,52 @@ public class HighLowGame implements MiniGame<HighLowGame.State> {
         return GameStepResult.running(updated, Instant.ofEpochMilli(nextDeadline));
     }
 
+    @Override
+    public boolean supportsSkipTurn() {
+        return true;
+    }
+
+    @Override
+    public boolean isParticipant(State state, String playerId) {
+        return playerId != null && state.turnOrder().contains(playerId);
+    }
+
+    @Override
+    public GameStepResult<State> onHostSkipTurn(State state, GameContext ctx, Instant now) {
+        if (state.phase() != Phase.PLAYING || state.turnOrder().size() < 2) {
+            return GameStepResult.unchanged(state);
+        }
+        String skippedId = state.currentTurnPlayerId();
+        String skippedNick = state.nicknames().getOrDefault(skippedId, "当前玩家");
+        String nextPlayer = pickNextTurnPlayer(state.turnOrder(), skippedId, state.inactivePlayerIds(), true);
+        boolean nextIsAway = state.inactivePlayerIds().contains(nextPlayer);
+        Instant nextDeadline = now.plusSeconds(nextIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
+        String nextPrevActor = state.currentTurnHits() > 0 ? skippedId : state.previousActorId();
+        State skipped = new State(
+                Phase.PLAYING,
+                state.turnOrder(),
+                state.nicknames(),
+                nextPlayer,
+                state.currentCard(),
+                null,
+                state.remainingDeck(),
+                state.potUnits(),
+                state.streak(),
+                0,
+                nextDeadline.toEpochMilli(),
+                state.recentSteps(),
+                null,
+                nextPrevActor,
+                state.inactivePlayerIds(),
+                nextIsAway
+        );
+        return GameStepResult.runningWithToast(
+                skipped,
+                "房主跳过了 " + skippedNick + " 的回合",
+                nextDeadline
+        );
+    }
+
     /**
      * 视角隔离：严禁将 remainingDeck 剩余牌序暴露给客户端或公屏！
      */

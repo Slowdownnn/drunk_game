@@ -382,6 +382,103 @@ public class BombPassGame implements MiniGame<BombPassGame.State> {
         return GameStepResult.running(updated, nextWakeup(updated, now.toEpochMilli()));
     }
 
+    @Override
+    public boolean supportsSkipTurn() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsRerollPrompt() {
+        return true;
+    }
+
+    @Override
+    public boolean isParticipant(State state, String playerId) {
+        return playerId != null && state.activePlayers().containsKey(playerId);
+    }
+
+    @Override
+    public GameStepResult<State> onHostSkipTurn(State state, GameContext ctx, Instant now) {
+        if (state.phase() != Phase.TICKING) {
+            return GameStepResult.unchanged(state);
+        }
+        long nowMs = now.toEpochMilli();
+        if (nowMs >= state.explodeAtMs()) {
+            return explode(state);
+        }
+        List<String> candidates = state.activePlayers().keySet().stream()
+                .filter(id -> !id.equals(state.holderPlayerId()))
+                .toList();
+        if (candidates.isEmpty()) {
+            return GameStepResult.unchanged(state);
+        }
+        List<String> onlineCandidates = candidates.stream()
+                .filter(id -> !state.inactivePlayerIds().contains(id))
+                .toList();
+        List<String> pool = onlineCandidates.isEmpty() ? candidates : onlineCandidates;
+        String nextHolder = pool.get(ctx.random().nextInt(pool.size()));
+        boolean nextAway = state.inactivePlayerIds().contains(nextHolder);
+        int newTempo = computeTempoLevel(state.startedAtMs(), state.explodeAtMs(), nowMs);
+        String nextNick = state.activePlayers().getOrDefault(nextHolder, "下家");
+        State updated = new State(
+                Phase.TICKING,
+                state.topic(),
+                state.activePlayers(),
+                nextHolder,
+                state.holderPlayerId(),
+                state.passCount() + 1,
+                state.startedAtMs(),
+                state.explodeAtMs(),
+                nowMs + PASS_COOLDOWN_MS,
+                newTempo,
+                null,
+                state.inactivePlayerIds(),
+                nextAway ? nowMs + AWAY_HOLD_SKIP_MS : 0L,
+                nextAway
+        );
+        return GameStepResult.runningWithToast(
+                updated,
+                "房主将炸弹传给了 " + nextNick,
+                nextWakeup(updated, nowMs)
+        );
+    }
+
+    @Override
+    public GameStepResult<State> onHostRerollPrompt(State state, GameContext ctx, Instant now) {
+        if (state.phase() != Phase.TICKING) {
+            return GameStepResult.unchanged(state);
+        }
+        long nowMs = now.toEpochMilli();
+        if (nowMs >= state.explodeAtMs()) {
+            return explode(state);
+        }
+        var prompt = ctx.drawPrompt("BOMB_PASS", TOPICS);
+        String newTopic = prompt.customSubmitted() ? "【匿名投稿】" + prompt.text() : prompt.text();
+        long newExplodeAtMs = Math.max(state.explodeAtMs(), nowMs + 8_000L);
+        int newTempo = computeTempoLevel(state.startedAtMs(), newExplodeAtMs, nowMs);
+        State updated = new State(
+                Phase.TICKING,
+                newTopic,
+                state.activePlayers(),
+                state.holderPlayerId(),
+                state.previousHolderId(),
+                state.passCount(),
+                state.startedAtMs(),
+                newExplodeAtMs,
+                nowMs + PASS_COOLDOWN_MS,
+                newTempo,
+                null,
+                state.inactivePlayerIds(),
+                state.awaySkipAtMs(),
+                state.holdAwayArmed()
+        );
+        return GameStepResult.runningWithToast(
+                updated,
+                "房主已换了一道新题",
+                nextWakeup(updated, nowMs)
+        );
+    }
+
     /**
      * 视角隔离：绝不向客户端暴露 explodeAtMs，防止通过抓包或本地时钟推算精确引爆点！
      */

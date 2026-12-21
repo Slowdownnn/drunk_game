@@ -182,6 +182,42 @@ public class TeamSyncGame implements MiniGame<TeamSyncGame.State> {
         return GameStepResult.running(updated, Instant.ofEpochMilli(state.deadlineMs()));
     }
 
+    @Override
+    public boolean supportsRerollPrompt() {
+        return true;
+    }
+
+    @Override
+    public boolean isParticipant(State state, String playerId) {
+        return playerId != null && state.nicknames().containsKey(playerId);
+    }
+
+    @Override
+    public GameStepResult<State> onHostRerollPrompt(State state, GameContext ctx, Instant now) {
+        if (state.phase() != Phase.CHOOSING) {
+            return GameStepResult.unchanged(state);
+        }
+        var picked = ctx.drawPrompt("TEAM_SYNC", DILEMMAS);
+        ParsedDilemma parsed = parseDilemma(picked.text(), picked.customSubmitted());
+        Instant nextDeadline = now.plusSeconds(CHOOSE_TIMEOUT_SECONDS);
+        State rerolled = new State(
+                Phase.CHOOSING,
+                parsed.topic(),
+                parsed.optionA(),
+                parsed.optionB(),
+                nextDeadline.toEpochMilli(),
+                state.nicknames(),
+                state.teams(),
+                Map.of(),
+                null
+        );
+        return GameStepResult.runningWithToast(
+                rerolled,
+                "房主换了一道新题，请重新作答",
+                nextDeadline
+        );
+    }
+
     /**
      * 视角隔离：作答阶段严禁透露队友或对手选了 A 还是 B！
      */

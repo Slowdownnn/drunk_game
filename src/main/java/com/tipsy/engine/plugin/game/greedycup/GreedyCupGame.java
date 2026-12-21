@@ -289,6 +289,48 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
         return GameStepResult.running(updated, computeNextWakeup(updated, now.toEpochMilli()));
     }
 
+    @Override
+    public boolean supportsSkipTurn() {
+        return true;
+    }
+
+    @Override
+    public boolean isParticipant(State state, String playerId) {
+        return playerId != null && state.turnOrder().contains(playerId);
+    }
+
+    @Override
+    public GameStepResult<State> onHostSkipTurn(State state, GameContext ctx, Instant now) {
+        if (state.phase() != Phase.POURING || state.turnOrder().size() < 2) {
+            return GameStepResult.unchanged(state);
+        }
+        String skippedId = state.currentTurnPlayerId();
+        String skippedNick = state.nicknames().getOrDefault(skippedId, "当前玩家");
+        String nextPlayer = pickNextTurnPlayer(state.turnOrder(), skippedId, state.inactivePlayerIds());
+        boolean nextIsAway = state.inactivePlayerIds().contains(nextPlayer);
+        Instant nextDeadline = now.plusSeconds(nextIsAway ? AWAY_TURN_TIMEOUT_SECONDS : TURN_TIMEOUT_SECONDS);
+        State skipped = new State(
+                Phase.POURING,
+                state.turnOrder(),
+                state.nicknames(),
+                nextPlayer,
+                state.currentLevel(),
+                state.secretThreshold(),
+                false,
+                0L,
+                nextDeadline.toEpochMilli(),
+                state.history(),
+                null,
+                state.inactivePlayerIds(),
+                nextIsAway
+        );
+        return GameStepResult.runningWithToast(
+                skipped,
+                "房主跳过了 " + skippedNick + " 的回合",
+                nextDeadline
+        );
+    }
+
     /**
      * 视角隔离：倒酒进行阶段绝不暴露 secretThreshold（隐藏溢出线），仅在溢出结算后揭晓！
      */
@@ -441,8 +483,9 @@ public class GreedyCupGame implements MiniGame<GreedyCupGame.State> {
         boolean highEdge = state.secretThreshold() >= 88;
         double cups = highEdge ? 1.5 : 1.0;
         String reason = String.format(
-                "注入 +%d 至 %d（溢出线 %d）",
-                addedUnits, finalLevel, state.secretThreshold()
+                "注入 +%d 至 %d（溢出线 %d%s）",
+                addedUnits, finalLevel, state.secretThreshold(),
+                highEdge ? " · 高水位基础1.5杯" : ""
         );
         DrinkPenaltyEvent penalty = DrinkPenaltyEvent.fromGame(
                 GAME_ID,

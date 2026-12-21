@@ -234,6 +234,42 @@ public class ShadyVoteGame implements MiniGame<ShadyVoteGame.State> {
         return GameStepResult.running(updated, Instant.ofEpochMilli(state.deadlineMs()));
     }
 
+    @Override
+    public boolean supportsRerollPrompt() {
+        return true;
+    }
+
+    @Override
+    public boolean isParticipant(State state, String playerId) {
+        return playerId != null && state.activePlayers().containsKey(playerId);
+    }
+
+    @Override
+    public GameStepResult<State> onHostRerollPrompt(State state, GameContext ctx, Instant now) {
+        if (state.phase() != Phase.VOTING) {
+            return GameStepResult.unchanged(state);
+        }
+        var prompt = ctx.drawPrompt("SHADY_VOTE", QUESTIONS);
+        String newQuestion = prompt.customSubmitted() ? "【匿名投稿】" + prompt.text() : prompt.text();
+        Instant nextDeadline = now.plusSeconds(VOTE_TIMEOUT_SECONDS);
+        State rerolled = new State(
+                Phase.VOTING,
+                newQuestion,
+                state.mode(),
+                nextDeadline.toEpochMilli(),
+                state.activePlayers(),
+                Map.of(),
+                List.of(),
+                List.of(),
+                state.inactivePlayerIds()
+        );
+        return GameStepResult.runningWithToast(
+                rerolled,
+                "房主换了一道新题，请重新匿名投票",
+                nextDeadline
+        );
+    }
+
     /**
      * 视角隔离：投票期间绝不泄露任何人的投票目标；开票后也只公布每位候选人的总得票数，严格保护匿名性！
      */

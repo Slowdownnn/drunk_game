@@ -210,6 +210,11 @@ public class ReactionLightGame implements MiniGame<ReactionLightGame.State> {
         return GameStepResult.running(updated, nextWakeup(updated, now.toEpochMilli()));
     }
 
+    @Override
+    public boolean isParticipant(State state, String playerId) {
+        return playerId != null && state.activePlayers().containsKey(playerId);
+    }
+
     /**
      * 视角隔离：严禁暴露 fakeStartMs、fakeEndMs 与 greenAtMs 未来时间戳！
      */

@@ -12,6 +12,7 @@ public sealed interface RoomCommand permits
         RoomCommand.UseItemCommand,
         RoomCommand.QuestCommand,
         RoomCommand.SubmitPromptCommand,
+        RoomCommand.RenameCommand,
         RoomCommand.SyncCommand,
         RoomCommand.TickCommand,
         RoomCommand.CloseRoomCommand {
@@ -92,6 +93,13 @@ public sealed interface RoomCommand permits
         public SubmitPromptCommand(String sessionId, String reqId, String category, String text) {
             this(sessionId, reqId, category, text, false);
         }
+    }
+
+    record RenameCommand(
+            String sessionId,
+            String reqId,
+            String nickname
+    ) implements RoomCommand {
     }
 
     record SyncCommand(

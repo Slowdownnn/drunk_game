@@ -346,6 +346,9 @@ public class RoomActor {
                                 httpSid, env.reqId(), env.payloadString("category"), env.payloadString("text"), persist
                         );
                     }
+                    case "RENAME" -> new RoomCommand.RenameCommand(
+                            httpSid, env.reqId(), env.payloadString("nickname")
+                    );
                     default -> throw new TipsyException(ErrorCode.BAD_PROTOCOL, "不支持的 HTTP 动作类型: " + type);
                 };
 
@@ -487,6 +490,7 @@ public class RoomActor {
                 case RoomCommand.UseItemCommand cmd -> handleUseItem(cmd, now);
                 case RoomCommand.QuestCommand cmd -> handleQuestCommand(cmd, now);
                 case RoomCommand.SubmitPromptCommand cmd -> handleSubmitPrompt(cmd, now);
+                case RoomCommand.RenameCommand cmd -> handleRename(cmd, now);
                 case RoomCommand.SyncCommand cmd -> handleSync(cmd, now);
                 case RoomCommand.TickCommand ignoredTick -> handleTick(now);
                 case RoomCommand.CloseRoomCommand cmd -> handleClose(cmd, now);
@@ -507,6 +511,7 @@ public class RoomActor {
             case RoomCommand.UseItemCommand c -> playerIdOrSession(c.sessionId(), "UNKNOWN:");
             case RoomCommand.QuestCommand c -> playerIdOrSession(c.sessionId(), "UNKNOWN:");
             case RoomCommand.SubmitPromptCommand c -> playerIdOrSession(c.sessionId(), "UNKNOWN:");
+            case RoomCommand.RenameCommand c -> playerIdOrSession(c.sessionId(), "UNKNOWN:");
             case RoomCommand.SyncCommand c -> playerIdOrSession(c.sessionId(), "SYNC:");
             case RoomCommand.TickCommand ignored -> "SYSTEM";
             case RoomCommand.CloseRoomCommand ignored -> "SYSTEM";
@@ -569,7 +574,10 @@ public class RoomActor {
                     roomCode, ClientRole.PLAYER.name(), playerId, token, cleanNick, player.isHost()
             ), now);
 
-            broadcastToast(cleanNick + " 已加入房间", "INFO", now);
+            String joinToast = status == RoomStatus.IN_GAME
+                    ? cleanNick + " 已入座围观，下局自动上桌"
+                    : cleanNick + " 已加入房间";
+            broadcastToast(joinToast, "INFO", now);
             broadcastSnapshots(cmd.reqId(), now);
         } catch (TipsyException ex) {
             sendError(cmd.sessionId(), cmd.reqId(), ex.errorCode(), ex.getMessage(), now);
@@ -880,6 +888,48 @@ public class RoomActor {
                 case "KICK_PLAYER" -> {
                     String targetId = params.get("targetPlayerId") != null ? String.valueOf(params.get("targetPlayerId")) : null;
                     kickPlayer(caller, targetId, cmd.reqId(), now);
+                }
+                case "TRANSFER_HOST" -> {
+                    String targetId = params.get("targetPlayerId") != null ? String.valueOf(params.get("targetPlayerId")) : null;
+                    transferHost(caller, targetId, cmd.reqId(), now);
+                }
+                case "SKIP_CURRENT_TURN" -> {
+                    if (status != RoomStatus.IN_GAME || currentGame == null || currentGameState == null) {
+                        throw new TipsyException(ErrorCode.INVALID_STAGE, "当前不在游戏进行阶段");
+                    }
+                    if (!currentGame.engine().supportsSkipTurn()) {
+                        throw new TipsyException(ErrorCode.INVALID_STAGE, "当前游戏不支持跳过当前人");
+                    }
+                    try {
+                        GameStepResult<Object> res = currentGame.engine()
+                                .onHostSkipTurn(currentGameState, currentGameContext, now);
+                        applyGameStepResult(res, cmd.reqId(), now);
+                    } catch (TipsyException bizEx) {
+                        throw bizEx;
+                    } catch (Exception pluginEx) {
+                        recoverFromPluginFailure(pluginEx, now);
+                    }
+                }
+                case "REROLL_PROMPT" -> {
+                    if (status != RoomStatus.IN_GAME || currentGame == null || currentGameState == null) {
+                        throw new TipsyException(ErrorCode.INVALID_STAGE, "当前不在游戏进行阶段");
+                    }
+                    if (!currentGame.engine().supportsRerollPrompt()) {
+                        throw new TipsyException(ErrorCode.INVALID_STAGE, "当前游戏不支持换一题");
+                    }
+                    try {
+                        GameStepResult<Object> res = currentGame.engine()
+                                .onHostRerollPrompt(currentGameState, currentGameContext, now);
+                        if (res.stateChanged()) {
+                            // 递增 phaseVersion 防止玩家针对旧题的在途点击误投到新题
+                            this.phaseVersion++;
+                        }
+                        applyGameStepResult(res, cmd.reqId(), now);
+                    } catch (TipsyException bizEx) {
+                        throw bizEx;
+                    } catch (Exception pluginEx) {
+                        recoverFromPluginFailure(pluginEx, now);
+                    }
                 }
                 case "SET_PROMPT_PACK" -> {
                     String packCode = params.get("packCode") != null ? String.valueOf(params.get("packCode")) : null;
@@ -1226,6 +1276,50 @@ public class RoomActor {
         } catch (TipsyException ex) {
             sendError(cmd.sessionId(), cmd.reqId(), ex.errorCode(), ex.getMessage(), now);
         }
+    }
+
+    private void handleRename(RoomCommand.RenameCommand cmd, Instant now) {
+        touchActivity(now);
+        try {
+            RoomPlayer caller = requirePlayer(cmd.sessionId());
+            if (!caller.recordReqIdIfNew(cmd.reqId())) {
+                return;
+            }
+            if (status != RoomStatus.LOBBY && status != RoomStatus.SUMMARY) {
+                throw new TipsyException(ErrorCode.INVALID_STAGE, "请在局间或大厅修改昵称");
+            }
+            String cleanNick = cmd.nickname() == null ? "" : cmd.nickname().trim();
+            if (cleanNick.isEmpty() || cleanNick.length() > 12) {
+                throw new TipsyException(ErrorCode.INVALID_NICKNAME);
+            }
+            String oldNick = caller.nickname();
+            if (cleanNick.equals(oldNick)) {
+                broadcastSnapshots(cmd.reqId(), now);
+                return;
+            }
+            caller.setNickname(cleanNick);
+            reportTracker.ensurePlayer(caller.playerId(), cleanNick);
+            log.info("Player renamed: id={}, oldNick={}, newNick={}", caller.playerId(), oldNick, cleanNick);
+            broadcastToast(oldNick + " 改名为 " + cleanNick, "INFO", now);
+            broadcastSnapshots(cmd.reqId(), now);
+        } catch (TipsyException ex) {
+            sendError(cmd.sessionId(), cmd.reqId(), ex.errorCode(), ex.getMessage(), now);
+        }
+    }
+
+    private void transferHost(RoomPlayer caller, String targetPlayerId, String reqId, Instant now) {
+        if (targetPlayerId == null || targetPlayerId.equals(caller.playerId())) {
+            throw new TipsyException(ErrorCode.INVALID_TARGET, "请选择一位其他在座玩家移交房主");
+        }
+        RoomPlayer target = playersById.get(targetPlayerId);
+        if (target == null || !target.isSeated()) {
+            throw new TipsyException(ErrorCode.INVALID_TARGET, "目标玩家不在场，无法移交房主");
+        }
+        caller.setHost(false);
+        target.setHost(true);
+        log.info("Host transferred: from={} to={}", caller.playerId(), target.playerId());
+        broadcastToast("房主已移交给 " + target.nickname(), "INFO", now);
+        broadcastSnapshots(reqId, now);
     }
 
     private void resolveQuestVerification(String reqId, Instant now) {
@@ -1910,6 +2004,12 @@ public class RoomActor {
                 questionDeck.activePackCode()
         );
 
+        HostStageControlsDto stageControls = (status == RoomStatus.IN_GAME && currentGame != null)
+                ? new HostStageControlsDto(
+                        currentGame.engine().supportsSkipTurn(),
+                        currentGame.engine().supportsRerollPrompt()
+                ) : null;
+
         return new SharedSnapshotContext(
                 publicPlayers,
                 catalog,
@@ -1917,7 +2017,8 @@ public class RoomActor {
                 reportView,
                 modDto,
                 playlistDto,
-                questionDeck.pendingCustomCount()
+                questionDeck.pendingCustomCount(),
+                stageControls
         );
     }
 
@@ -1925,6 +2026,10 @@ public class RoomActor {
         Object isolatedGameView = (currentGame != null && currentGameState != null)
                 ? currentGame.engine().buildPlayerView(currentGameState, player.playerId())
                 : null;
+        boolean selfSpectating = status == RoomStatus.IN_GAME
+                && currentGame != null
+                && currentGameState != null
+                && !currentGame.engine().isParticipant(currentGameState, player.playerId());
         PenaltyWindowViewDto windowView = buildPenaltyWindowView(player.playerId());
         MyQuestDto myQuestDto = player.activeQuest() != null
                 ? new MyQuestDto(
@@ -1955,7 +2060,9 @@ public class RoomActor {
                 shared.playlistDto(),
                 windowView,
                 qvPlayerDto,
-                shared.customPromptsCount()
+                shared.customPromptsCount(),
+                shared.stageControls(),
+                selfSpectating
         );
     }
 
@@ -1987,7 +2094,9 @@ public class RoomActor {
                 shared.playlistDto(),
                 displayWindowView,
                 qvDisplayDto,
-                shared.customPromptsCount()
+                shared.customPromptsCount(),
+                shared.stageControls(),
+                false
         );
     }
 
@@ -1998,7 +2107,8 @@ public class RoomActor {
             RoomReportTracker.ReportView reportView,
             ActiveModifierDto modDto,
             PlaylistConfigDto playlistDto,
-            int customPromptsCount
+            int customPromptsCount,
+            HostStageControlsDto stageControls
     ) {
     }
 
@@ -2172,6 +2282,12 @@ public class RoomActor {
     ) {
     }
 
+    public record HostStageControlsDto(
+            boolean canSkipTurn,
+            boolean canRerollPrompt
+    ) {
+    }
+
     public record StateSnapshotPayload(
             String roomCode,
             String roomStatus,
@@ -2193,7 +2309,9 @@ public class RoomActor {
             PlaylistConfigDto playlist,
             PenaltyWindowViewDto penaltyWindow,
             QuestVerificationDto questVerification,
-            int pendingCustomPrompts
+            int pendingCustomPrompts,
+            HostStageControlsDto stageControls,
+            boolean selfSpectating
     ) {
     }
 

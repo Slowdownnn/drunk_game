@@ -180,6 +180,11 @@ public class TipsyWebSocketHandler extends TextWebSocketHandler {
                             persist
                     ));
                 }
+                case "RENAME" -> {
+                    RoomActor room = requireBoundRoom(sessionId);
+                    String nickname = env.payloadString("nickname");
+                    room.submit(new RoomCommand.RenameCommand(sessionId, env.reqId(), nickname));
+                }
                 default -> sendDirectError(sessionId, env.reqId(), ErrorCode.BAD_PROTOCOL, "不支持的事件类型: " + type);
             }
         } catch (TipsyException bizEx) {
